@@ -49,7 +49,9 @@ namespace MagicIsland.Game02
         private Text _prompt;
         private Text _feedback;
         private Text _hud;
-        private GameObject _successCard;
+        private Image _successStar;
+        private Text _successText;
+        private GameObject _successPlate;
 
         private float _yawRef;
         private float _keyYawOffset;
@@ -253,13 +255,10 @@ namespace MagicIsland.Game02
             titleRt.sizeDelta = new Vector2(400f, 62f);
             titleRt.anchoredPosition = new Vector2(0f, -94f);
 
-            // 竖排提示牌：目标精灵图标在上 + 竖排"找它"，立在界面最左边
-            var hint = KidVisualFactory.CreateVerticalHintCard(canvas.transform, null, "找它",
-                                                               KidVisualFactory.CandyBlue,
-                                                               new Vector2(0f, 0.5f), new Vector2(96f, -40f),
-                                                               150f, 470f, 46f);
-            _targetIcon = KidVisualFactory.CreateSpriteImage(hint.transform, null, 110f, 110f,
-                                                             new Vector2(0.5f, 1f), new Vector2(0f, -78f),
+            // 玩法提示：只保留放大的目标精灵图片，单独挂在画面最左上角
+            // （无方块底色、无文字；每轮 StartTrial 会替换成对应颜色的精灵）
+            _targetIcon = KidVisualFactory.CreateSpriteImage(canvas.transform, null, 210f, 210f,
+                                                             new Vector2(0f, 1f), new Vector2(126f, -126f),
                                                              "TargetSpiritIcon");
 
             _prompt = UIFactory.CreateText(canvas.transform, string.Empty, 28, TextAnchor.MiddleCenter,
@@ -278,11 +277,43 @@ namespace MagicIsland.Game02
             feedbackRect.anchorMax = new Vector2(0.5f, 0.30f);
             feedbackRect.sizeDelta = new Vector2(1000f, 100f);
 
-            _successCard = KidVisualFactory.CreateHintCard(canvas.transform, star, "找到啦",
-                                                           KidVisualFactory.CandyGreen,
-                                                           new Vector2(0.5f, 0.5f), new Vector2(0f, -60f),
-                                                           480f, 140f);
-            _successCard.SetActive(false);
+            // 过关奖励：和项目一一样——画面正下方居中的旋转星星 + 正上方文字，无绿色卡片
+            _successStar = KidVisualFactory.CreateSpriteImage(canvas.transform, star, 180f, 180f,
+                                                              new Vector2(0.5f, 0f), new Vector2(0f, 110f),
+                                                              "SuccessStar");
+            _successStar.gameObject.AddComponent<KidSpin>().degreesPerSecond = 50f;
+            _successStar.gameObject.SetActive(false);
+
+            _successText = UIFactory.CreateText(canvas.transform, "恭喜获得一颗星星！", 64,
+                                                TextAnchor.MiddleCenter, Color.white, false);
+            var successRect = _successText.rectTransform;
+            successRect.anchorMin = new Vector2(0.5f, 0f);
+            successRect.anchorMax = new Vector2(0.5f, 0f);
+            successRect.pivot = new Vector2(0.5f, 0.5f);
+            successRect.sizeDelta = new Vector2(1100f, 100f);
+            successRect.anchoredPosition = new Vector2(0f, 260f);
+            var successOutline = _successText.gameObject.AddComponent<Outline>();
+            successOutline.effectColor = new Color(0.12f, 0.08f, 0.30f, 1f);
+            successOutline.effectDistance = new Vector2(4f, -4f);
+            _successText.gameObject.SetActive(false);
+
+            var plateGo = new GameObject("SuccessTextPlate", typeof(RectTransform), typeof(Image));
+            plateGo.transform.SetParent(canvas.transform, false);
+            var plateRt = plateGo.GetComponent<RectTransform>();
+            plateRt.anchorMin = new Vector2(0.5f, 0f);
+            plateRt.anchorMax = new Vector2(0.5f, 0f);
+            plateRt.pivot = new Vector2(0.5f, 0.5f);
+            plateRt.sizeDelta = new Vector2(1120f, 112f);
+            plateRt.anchoredPosition = new Vector2(0f, 260f);
+            var plateImg = plateGo.GetComponent<Image>();
+            plateImg.color = new Color(0.10f, 0.07f, 0.26f, 0.62f);
+            plateImg.raycastTarget = false;
+            plateGo.transform.SetAsFirstSibling();
+            _successPlate = plateGo;
+            _successPlate.SetActive(false);
+
+            _successStar.transform.SetAsLastSibling();
+            _successText.transform.SetAsLastSibling();
 
             _hud = UIFactory.CreateText(canvas.transform, string.Empty, 22, TextAnchor.LowerLeft,
                                         new Color(1f, 1f, 1f, 0.75f), false);
@@ -311,7 +342,9 @@ namespace MagicIsland.Game02
             _alignedAtMs = -1f;
             _targetGlow = 0f;
             _trialStartTime = Time.realtimeSinceStartup;
-            _successCard.SetActive(false);
+            _successStar.gameObject.SetActive(false);
+            _successText.gameObject.SetActive(false);
+            _successPlate.SetActive(false);
 
             var imu = IMUReceiver.Instance;
             _yawRef = imu != null && imu.HasFrame ? imu.Yaw : 0f;
@@ -424,10 +457,13 @@ namespace MagicIsland.Game02
             var imu = IMUReceiver.Instance;
             if (imu != null && imu.IsConnected)
             {
-                if (Input.GetKey(KeyCode.A)) _keyYawOffset += 70f * Time.deltaTime;
-                if (Input.GetKey(KeyCode.D)) _keyYawOffset -= 70f * Time.deltaTime;
+                // 第一人称转头：按 A 视角左转（yaw 减小），按 D 视角右转
+                if (Input.GetKey(KeyCode.A)) _keyYawOffset -= 70f * Time.deltaTime;
+                if (Input.GetKey(KeyCode.D)) _keyYawOffset += 70f * Time.deltaTime;
                 return Mathf.DeltaAngle(_yawRef, imu.Yaw) + _keyYawOffset;
             }
+            // 键盘演示模式：同样按第一人称转头——按 A 视角左转，按 D 视角右转。
+            // yawRel 为正表示视角右转，所以 A 要增大参考角（等价于 yawRel 减小）。
             if (Input.GetKey(KeyCode.A)) _yawRef += 60f * Time.deltaTime;
             if (Input.GetKey(KeyCode.D)) _yawRef -= 60f * Time.deltaTime;
             return Mathf.Repeat(-_yawRef + 180f, 360f) - 180f;
@@ -485,7 +521,12 @@ namespace MagicIsland.Game02
                                      alignmentTimeMs: _alignedAtMs >= 0f ? _alignedAtMs.ToString("0") : "");
 
             _feedback.text = string.Empty;
-            _successCard.SetActive(true);
+            _successStar.gameObject.SetActive(true);
+            _successText.gameObject.SetActive(true);
+            _successPlate.SetActive(true);
+            _successPlate.transform.SetAsFirstSibling();
+            _successStar.transform.SetAsLastSibling();
+            _successText.transform.SetAsLastSibling();
             if (enableVoice) KidVisualFactory.Speak("找到啦！你真棒！");
             StartCoroutine(NextTrialAfterDelay());
         }
@@ -497,7 +538,9 @@ namespace MagicIsland.Game02
             if (next >= trialCount)
             {
                 _allDone = true;
-                _successCard.SetActive(false);
+                _successStar.gameObject.SetActive(false);
+                _successText.gameObject.SetActive(false);
+                _successPlate.SetActive(false);
                 _feedback.color = KidVisualFactory.CandyGreen;
                 _feedback.text = "全找到啦！";
                 if (enableVoice) KidVisualFactory.Speak("全部找到，你真棒！");

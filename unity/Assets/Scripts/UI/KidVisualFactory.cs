@@ -109,7 +109,7 @@ namespace MagicIsland.UI
         public static GameObject CreateVerticalHintCard(Transform parent, Sprite icon, string text,
                                                         Color cardColor, Vector2 anchor, Vector2 position,
                                                         float width = 150f, float height = 460f,
-                                                        float fontSize = 44f)
+                                                        float fontSize = 44f, float iconSize = 110f)
         {
             var card = new GameObject("VerticalHintCard", typeof(RectTransform), typeof(Image));
             card.transform.SetParent(parent, false);
@@ -119,18 +119,20 @@ namespace MagicIsland.UI
             var rt = card.GetComponent<RectTransform>();
             rt.anchorMin = anchor;
             rt.anchorMax = anchor;
-            rt.pivot = new Vector2(0.5f, 0.5f);
+            // 左边缘为轴心：anchoredPosition.x 就是离屏幕左边的距离，保证真正贴左
+            rt.pivot = new Vector2(0f, 0.5f);
             rt.sizeDelta = new Vector2(width, height);
             rt.anchoredPosition = position;
 
             // 顶部图标
+            float iconOffset = iconSize * 0.72f;
             if (icon != null)
             {
-                CreateSpriteImage(card.transform, icon, 110f, 110f,
-                                  new Vector2(0.5f, 1f), new Vector2(0f, -78f), "VerticalHintIcon");
+                CreateSpriteImage(card.transform, icon, iconSize, iconSize,
+                                  new Vector2(0.5f, 1f), new Vector2(0f, -iconOffset), "VerticalHintIcon");
             }
 
-            // 竖排文字（每字一行）
+            // 竖排文字（每字一行）；为图标预留的空间随图标大小变化
             if (!string.IsNullOrEmpty(text))
             {
                 var t = UIFactory.CreateText(card.transform, UIFactory.ToVertical(text), fontSize,
@@ -138,14 +140,14 @@ namespace MagicIsland.UI
                 var trt = t.rectTransform;
                 trt.anchorMin = new Vector2(0f, 0f);
                 trt.anchorMax = new Vector2(1f, 1f);
-                trt.offsetMin = new Vector2(0f, 24f);
-                trt.offsetMax = new Vector2(0f, -160f);
-                t.lineSpacing = 1.15f;
+                trt.offsetMin = new Vector2(6f, 20f);
+                trt.offsetMax = new Vector2(-6f, -(icon != null ? iconOffset + iconSize * 0.65f + 16f : 20f));
+                t.lineSpacing = 1.08f;
             }
 
             var bob = card.AddComponent<KidBob>();
-            bob.amplitude = 6f;
-            bob.speed = 2f;
+            bob.amplitude = 4f;
+            bob.speed = 1.6f;
             return card;
         }
 
