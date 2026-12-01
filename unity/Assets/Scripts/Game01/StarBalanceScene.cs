@@ -71,7 +71,6 @@ namespace MagicIsland.Game01
         private Image _medal;
         private GameObject _holdCard;
         private Text _holdText;
-        private Image _holdFill;
         private GameObject _successPlate;
 
         private Vector3 _ringCenter;
@@ -273,20 +272,28 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 用用户给的金色轨道素材铺路：每段按长度切成合适的片，片内星星格子不被拉长变形
+            // 直线轨道片 + 用户给的直角/十字转角素材，避免转角处直线互相压叠
             var railSprite = KidVisualFactory.LoadSprite("rail_gold");
             if (railSprite == null) railSprite = KidVisualFactory.LoadSprite("cloud_path");
             float railSpriteW = railSprite != null ? railSprite.bounds.size.x : 1f;
             float railSpriteH = railSprite != null ? railSprite.bounds.size.y : 1f;
             float roadWidth = _currentHalfWidth * 1.55f;
-            float overlap = roadWidth * 0.22f;                            // 转角处略微重叠，避免缝隙
+            float overlap = roadWidth * 0.12f;
+            float jointInset = roadWidth * 0.92f;                         // 直线略微伸进转角素材，避免接缝漏底
             int tileIndex = 0;
             for (int i = 0; i < _path.Length - 1; i++)
             {
                 Vector2 seg = _path[i + 1] - _path[i];
-                float len = seg.magnitude;
-                if (len <= 0.001f) continue;
-                Vector2 tan = seg / len;
+                float fullLen = seg.magnitude;
+                if (fullLen <= 0.001f) continue;
+                Vector2 tan = seg / fullLen;
+
+                // 内部拐点两端都让位给转角素材；起点和终点保持在轨道末端
+                Vector2 a = _path[i] + (i > 0 ? tan * jointInset : Vector2.zero);
+                Vector2 b = _path[i + 1] - (i < _path.Length - 2 ? tan * jointInset : Vector2.zero);
+                float len = Vector2.Distance(a, b);
+                if (len <= 0.05f) continue;
+
                 // faceCam 平面里局部 X 对应世界 -X、局部 Y 对应世界 +Z
                 float angle = Mathf.Atan2(tan.y, -tan.x) * Mathf.Rad2Deg;
                 int count = Mathf.Max(1, Mathf.RoundToInt(len / Mathf.Max(1f, railTileMaxLength)));
@@ -294,7 +301,7 @@ namespace MagicIsland.Game01
 
                 for (int j = 0; j < count; j++)
                 {
-                    Vector2 center = _path[i] + tan * (tileLen * (j + 0.5f));
+                    Vector2 center = a + tan * (tileLen * (j + 0.5f));
                     var tile = new GameObject("RailTile_" + tileIndex++);
                     tile.transform.SetParent(_trackRoot.transform, false);
                     tile.transform.localPosition = new Vector3(center.x, 0.08f, center.y);
@@ -307,9 +314,17 @@ namespace MagicIsland.Game01
                     var sr = tile.AddComponent<SpriteRenderer>();
                     sr.sprite = railSprite;
                     sr.color = Color.white;
-                    sr.sortingOrder = 2;                                 // 夜空之上、星星之下
+                    sr.sortingOrder = 2;                                 // 夜空之上、转角之下
                 }
             }
+
+            // 左侧 junction 是四向路口；另外三个折点用直角素材
+            var crossSprite = KidVisualFactory.LoadSprite("rail_cross");
+            var cornerSprite = KidVisualFactory.LoadSprite("rail_corner");
+            AddRailJoint(faceCam, crossSprite, _path[1], 0f, roadWidth * 2.19f, "RailCross");
+            AddRailJoint(faceCam, cornerSprite, _path[2], -90f, roadWidth * 1.98f, "RailCorner_TopLeft");
+            AddRailJoint(faceCam, cornerSprite, _path[3], 0f, roadWidth * 1.98f, "RailCorner_TopRight");
+            AddRailJoint(faceCam, cornerSprite, _path[4], 90f, roadWidth * 1.98f, "RailCorner_BottomRight");
 
             // 三个转角（左上 / 右上 / 右下）各放一颗静止加分星星
             _bonusPathIndices = new[] { 2, 3, 4 };
@@ -333,6 +348,23 @@ namespace MagicIsland.Game01
                 _bonusStars[i] = go;
                 _bonusTaken[i] = false;
             }
+        }
+
+        /// <summary>在折点放置直角/十字轨道素材；localAngleDeg 是精灵局部 Z 旋转角。</summary>
+        private void AddRailJoint(Quaternion faceCam, Sprite sprite, Vector2 point,
+                                  float localAngleDeg, float worldSize, string name)
+        {
+            if (sprite == null || _trackRoot == null) return;
+            var go = new GameObject(name);
+            go.transform.SetParent(_trackRoot.transform, false);
+            go.transform.localPosition = new Vector3(point.x, 0.09f, point.y);
+            go.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, localAngleDeg);
+            go.transform.localScale = new Vector3(worldSize / sprite.bounds.size.x,
+                                                  worldSize / sprite.bounds.size.y, 1f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.color = Color.white;
+            sr.sortingOrder = 3;                                          // 盖住直线轨道片的接缝
         }
 
         /// <summary>路径上累计距离 d 处的位置（XZ）。</summary>
@@ -438,40 +470,27 @@ namespace MagicIsland.Game01
             _scoreText.gameObject.AddComponent<Outline>().effectColor = new Color(0.12f, 0.08f, 0.30f, 1f);
             _scoreText.gameObject.SetActive(enableTrack);
 
-            // 停留终点时显示的白色提示框：圆润白底 + "回家中"，底部一条细进度条
-            _holdCard = new GameObject("HoldCard", typeof(RectTransform), typeof(Image));
+            // 停留终点时只显示“回家中”三个字，不要白框和进度条
+            _holdCard = new GameObject("HoldCard", typeof(RectTransform));
             _holdCard.transform.SetParent(canvas.transform, false);
-            var holdBg = _holdCard.GetComponent<Image>();
-            holdBg.color = new Color(1f, 1f, 1f, 0.95f);
-            holdBg.raycastTarget = false;
             var hbRt = _holdCard.GetComponent<RectTransform>();
             hbRt.anchorMin = new Vector2(0.5f, 0.5f);
             hbRt.anchorMax = new Vector2(0.5f, 0.5f);
-            hbRt.sizeDelta = new Vector2(320f, 108f);
-            hbRt.anchoredPosition = new Vector2(0f, -180f);
+            hbRt.pivot = new Vector2(0.5f, 0.5f);
+            hbRt.sizeDelta = new Vector2(420f, 110f);
+            hbRt.anchoredPosition = new Vector2(0f, -150f);
 
-            var holdText = UIFactory.CreateText(_holdCard.transform, "回家中", 50, TextAnchor.MiddleCenter,
-                                                new Color(0.36f, 0.24f, 0.55f), false);
+            var holdText = UIFactory.CreateText(_holdCard.transform, "回家中", 54, TextAnchor.MiddleCenter,
+                                                KidVisualFactory.CandyYellow, false);
             _holdText = holdText;
             var htRt = holdText.rectTransform;
             htRt.anchorMin = Vector2.zero;
             htRt.anchorMax = Vector2.one;
-            htRt.offsetMin = new Vector2(0f, 16f);
-            htRt.offsetMax = new Vector2(0f, -6f);
-
-            var fillGo = new GameObject("HoldBarFill", typeof(RectTransform), typeof(Image));
-            fillGo.transform.SetParent(_holdCard.transform, false);
-            _holdFill = fillGo.GetComponent<Image>();
-            _holdFill.color = new Color(1f, 0.76f, 0.28f);
-            _holdFill.raycastTarget = false;
-            var fillRt = _holdFill.rectTransform;
-            fillRt.anchorMin = new Vector2(0.05f, 0.08f);
-            fillRt.anchorMax = new Vector2(0.95f, 0.08f);
-            fillRt.offsetMin = Vector2.zero;
-            fillRt.offsetMax = new Vector2(0f, 10f);
-            _holdFill.type = Image.Type.Filled;
-            _holdFill.fillMethod = Image.FillMethod.Horizontal;
-            _holdFill.fillAmount = 0f;
+            htRt.offsetMin = Vector2.zero;
+            htRt.offsetMax = Vector2.zero;
+            var holdOutline = holdText.gameObject.AddComponent<Outline>();
+            holdOutline.effectColor = new Color(0.28f, 0.14f, 0.50f, 1f);
+            holdOutline.effectDistance = new Vector2(3f, -3f);
             _holdCard.SetActive(false);
 
             // 成功时旋转的星星：放在界面中央底部
@@ -487,7 +506,7 @@ namespace MagicIsland.Game01
             resultRect.anchorMin = new Vector2(0.5f, 0f);
             resultRect.anchorMax = new Vector2(0.5f, 0f);
             resultRect.pivot = new Vector2(0.5f, 0.5f);
-            resultRect.sizeDelta = new Vector2(1100f, 100f);
+            resultRect.sizeDelta = new Vector2(800f, 100f);
             resultRect.anchoredPosition = new Vector2(0f, 260f);
             // 深色描边 + 半透明底板：白字压在白云上时也清楚，视觉上稳稳盖在云朵之上
             var resultOutline = _result.gameObject.AddComponent<Outline>();
@@ -499,7 +518,7 @@ namespace MagicIsland.Game01
             plateRt.anchorMin = new Vector2(0.5f, 0f);
             plateRt.anchorMax = new Vector2(0.5f, 0f);
             plateRt.pivot = new Vector2(0.5f, 0.5f);
-            plateRt.sizeDelta = new Vector2(1120f, 112f);
+            plateRt.sizeDelta = new Vector2(820f, 104f);
             plateRt.anchoredPosition = new Vector2(0f, 260f);
             var plateImg = plateGo.GetComponent<Image>();
             plateImg.color = new Color(0.10f, 0.07f, 0.26f, 0.62f);
@@ -782,7 +801,6 @@ namespace MagicIsland.Game01
                 // 还没叫醒三颗星星：只给温和提示，不进入停留判定，也不记目标进入事件
                 _holdCard.SetActive(true);
                 if (_holdText != null) _holdText.text = "先找星星哦";
-                _holdFill.fillAmount = 0f;
                 if (!_gateHintShown)
                 {
                     _gateHintShown = true;
@@ -814,7 +832,6 @@ namespace MagicIsland.Game01
                 _enteredOnce = true;
                 _holdTimer += Time.deltaTime;
                 _holdCard.SetActive(true);
-                _holdFill.fillAmount = Mathf.Clamp01(_holdTimer / holdSeconds);
                 if (_holdTimer >= holdSeconds) Success();
             }
 
@@ -871,8 +888,8 @@ namespace MagicIsland.Game01
             _successPlate.SetActive(true);
             _successPlate.transform.SetAsFirstSibling();
             _result.text = enableTrack && _bonusTotal > 0
-                ? $"恭喜获得一颗星星！\n吃到 {_bonusCollected}/{_bonusTotal} 颗小星星"
-                : "恭喜获得一颗星星！";
+                ? $"恭喜吃到{_bonusCollected}/{_bonusTotal}颗星星"
+                : "恭喜吃到星星！";
             if (enableVoice) KidVisualFactory.Speak(enableTrack && _bonusTotal > 0
                 ? $"太棒啦！吃到 {_bonusCollected} 颗星星，星星睡着啦！"
                 : "太棒啦！星星睡着啦！");
