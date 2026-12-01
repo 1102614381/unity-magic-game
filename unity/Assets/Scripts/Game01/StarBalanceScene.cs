@@ -176,14 +176,14 @@ namespace MagicIsland.Game01
             ringGo.GetComponent<Renderer>().enabled = false;
             _ring = ringGo.transform;
 
-            var ringVisualGo = new GameObject("CloudStationVisual");
-            ringVisualGo.transform.SetParent(ringGo.transform, false);
-            ringVisualGo.transform.localPosition = new Vector3(0f, 0.12f, 0f);
-            ringVisualGo.transform.rotation = faceCam; // 正立
-            // 云朵贴图宽≈512px ppu=512 → 1 张图=1 单位；缩到约 2.6 单位，明显小于原黄圈
-            ringVisualGo.transform.localScale = Vector3.one * 2.6f;
+            // 终点视觉：云朵上的星星小屋。独立于判定圆柱，避免继承它的扁平缩放导致大小失控。
+            var ringVisualGo = new GameObject("StarHouseVisual");
+            ringVisualGo.transform.position = new Vector3(0f, 0.12f, 0f);
+            ringVisualGo.transform.rotation = faceCam;
+            ringVisualGo.transform.localScale = Vector3.one * 3.6f;
             var ringSr = ringVisualGo.AddComponent<SpriteRenderer>();
-            ringSr.sprite = KidVisualFactory.LoadSprite("cloud_station");
+            var houseSprite = KidVisualFactory.LoadSprite("star_house");
+            ringSr.sprite = houseSprite != null ? houseSprite : KidVisualFactory.LoadSprite("cloud_station");
             ringSr.sortingOrder = 5;
             _ringVisual = ringVisualGo.transform;
 
@@ -192,6 +192,27 @@ namespace MagicIsland.Game01
             AddFlatSprite(faceCam, new Vector3(8f, 0f, 3f), "icon_star_medal", 0.6f, 2);
             AddFlatSprite(faceCam, new Vector3(-6f, 0f, 7f), "icon_star_medal", 0.5f, 2);
             AddFlatSprite(faceCam, new Vector3(7f, 0f, -8f), "icon_star_medal", 0.55f, 2);
+
+            // 参考图风格：远处漂浮几朵柔和白云，营造云海夜空（在铁轨之下，不遮挡玩法）
+            var floatCloud = KidVisualFactory.LoadSprite("cloud_float");
+            if (floatCloud != null)
+            {
+                AddCloudDeco(faceCam, floatCloud, new Vector3(-8.5f, 0f, 6.5f), 3.4f);
+                AddCloudDeco(faceCam, floatCloud, new Vector3(8.5f, 0f, -6.5f), 3.8f);
+                AddCloudDeco(faceCam, floatCloud, new Vector3(8f, 0f, 8f), 2.9f);
+            }
+        }
+
+        private void AddCloudDeco(Quaternion rot, Sprite sprite, Vector3 pos, float size)
+        {
+            var go = new GameObject("FloatCloud");
+            go.transform.position = pos + Vector3.up * 0.05f;
+            go.transform.rotation = rot;
+            go.transform.localScale = new Vector3(size * 1.7f, size, 1f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.color = new Color(1f, 1f, 1f, 0.5f);
+            sr.sortingOrder = 1;
         }
 
         private void AddFlatSprite(Quaternion rot, Vector3 pos, string spriteName, float size, int order)
@@ -257,24 +278,26 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 沿路径密铺白云块，连成一条实体白云小路（像保卫萝卜的云道）
-            var cloudSprite = KidVisualFactory.LoadSprite("cloud_path");
-            if (cloudSprite == null) cloudSprite = KidVisualFactory.LoadSprite("cloud_station");
+            // 沿路径密铺发光金色铁轨（星光大道）：每块按路径切线方向旋转，连成一条弯曲铁轨
+            var railSprite = KidVisualFactory.LoadSprite("rail_gold");
+            if (railSprite == null) railSprite = KidVisualFactory.LoadSprite("cloud_path");
             float roadWidth = _currentHalfWidth * 2f;
             float step = Mathf.Max(0.35f, cloudTileStep);
             int index = 0;
-            // 起点前、终点后各多铺一块，让云路两端是圆润的云头而不是平切口
-            for (float d = -step; d <= _pathTotalLen + step; d += step)
+            for (float d = 0f; d <= _pathTotalLen; d += step)
             {
                 Vector2 p = PointOnPath(d);
-                var tile = new GameObject("CloudTile_" + index++);
+                Vector2 tan = TangentOnPath(d);
+                // faceCam 平面里：局部 X 对应世界 -X，局部 Y 对应世界 +Z
+                float angle = Mathf.Atan2(tan.y, -tan.x) * Mathf.Rad2Deg;
+                var tile = new GameObject("RailTile_" + index++);
                 tile.transform.SetParent(_trackRoot.transform, false);
                 tile.transform.localPosition = new Vector3(p.x, 0.08f, p.y);
-                tile.transform.rotation = faceCam;                       // 每块云单独正对相机，正立
-                tile.transform.localScale = new Vector3(roadWidth, roadWidth, 1f);
+                tile.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, angle);
+                tile.transform.localScale = new Vector3(step * 1.35f, roadWidth * 0.62f, 1f);
                 var sr = tile.AddComponent<SpriteRenderer>();
-                sr.sprite = cloudSprite;
-                sr.color = new Color(1f, 1f, 1f, 0.97f);
+                sr.sprite = railSprite;
+                sr.color = Color.white;
                 sr.sortingOrder = 2;                                     // 夜空地面之上、球之下
             }
 
@@ -315,6 +338,21 @@ namespace MagicIsland.Game01
                 }
             }
             return _path[_path.Length - 1];
+        }
+
+        /// <summary>路径上累计距离 d 处的切线方向（世界 XZ），用于让铁轨顺着弯道转。</summary>
+        private Vector2 TangentOnPath(float d)
+        {
+            d = Mathf.Clamp(d, 0f, _pathTotalLen);
+            for (int i = 0; i < _path.Length - 1; i++)
+            {
+                if (d <= _pathCumLen[i + 1] || i == _path.Length - 2)
+                {
+                    Vector2 dir = _path[i + 1] - _path[i];
+                    return dir.sqrMagnitude <= 0.0001f ? Vector2.right : dir.normalized;
+                }
+            }
+            return Vector2.right;
         }
 
         /// <summary>求点到整条折线的最近点，返回 (最近点, 最近距离)。</summary>
@@ -380,26 +418,36 @@ namespace MagicIsland.Game01
             _scoreText.gameObject.AddComponent<Outline>().effectColor = new Color(0.12f, 0.08f, 0.30f, 1f);
             _scoreText.gameObject.SetActive(enableTrack);
 
-            _holdCard = new GameObject("HoldBarBg", typeof(RectTransform), typeof(Image));
+            // 停留终点时显示的白色提示框：圆润白底 + "回家中"，底部一条细进度条
+            _holdCard = new GameObject("HoldCard", typeof(RectTransform), typeof(Image));
             _holdCard.transform.SetParent(canvas.transform, false);
             var holdBg = _holdCard.GetComponent<Image>();
-            holdBg.color = new Color(0f, 0f, 0f, 0.25f);
+            holdBg.color = new Color(1f, 1f, 1f, 0.95f);
             holdBg.raycastTarget = false;
             var hbRt = _holdCard.GetComponent<RectTransform>();
             hbRt.anchorMin = new Vector2(0.5f, 0.5f);
             hbRt.anchorMax = new Vector2(0.5f, 0.5f);
-            hbRt.sizeDelta = new Vector2(360f, 30f);
-            hbRt.anchoredPosition = new Vector2(0f, -170f);
+            hbRt.sizeDelta = new Vector2(320f, 108f);
+            hbRt.anchoredPosition = new Vector2(0f, -180f);
+
+            var holdText = UIFactory.CreateText(_holdCard.transform, "回家中", 50, TextAnchor.MiddleCenter,
+                                                new Color(0.36f, 0.24f, 0.55f), false);
+            var htRt = holdText.rectTransform;
+            htRt.anchorMin = Vector2.zero;
+            htRt.anchorMax = Vector2.one;
+            htRt.offsetMin = new Vector2(0f, 16f);
+            htRt.offsetMax = new Vector2(0f, -6f);
+
             var fillGo = new GameObject("HoldBarFill", typeof(RectTransform), typeof(Image));
             fillGo.transform.SetParent(_holdCard.transform, false);
             _holdFill = fillGo.GetComponent<Image>();
-            _holdFill.color = new Color(0.85f, 0.9f, 1f);
+            _holdFill.color = new Color(1f, 0.76f, 0.28f);
             _holdFill.raycastTarget = false;
             var fillRt = _holdFill.rectTransform;
-            fillRt.anchorMin = Vector2.zero;
-            fillRt.anchorMax = Vector2.one;
-            fillRt.offsetMin = new Vector2(3f, 3f);
-            fillRt.offsetMax = new Vector2(-3f, -3f);
+            fillRt.anchorMin = new Vector2(0.05f, 0.08f);
+            fillRt.anchorMax = new Vector2(0.95f, 0.08f);
+            fillRt.offsetMin = Vector2.zero;
+            fillRt.offsetMax = new Vector2(0f, 10f);
             _holdFill.type = Image.Type.Filled;
             _holdFill.fillMethod = Image.FillMethod.Horizontal;
             _holdFill.fillAmount = 0f;
@@ -484,6 +532,7 @@ namespace MagicIsland.Game01
                 Vector2 end = _path[_path.Length - 1];
                 _ringCenter = new Vector3(end.x, 0.05f, end.y);
                 _ring.position = _ringCenter;
+                _ringVisual.position = _ringCenter + Vector3.up * 0.12f;
                 _pathProgress = 0f;
                 _offTrackCount = 0;
                 _ball.velocity = Vector3.zero;
@@ -500,6 +549,7 @@ namespace MagicIsland.Game01
                 float dist = Random.Range(3.5f, playAreaHalf * 0.7f);
                 _ringCenter = new Vector3(Mathf.Sin(angle) * dist, 0.05f, Mathf.Cos(angle) * dist);
                 _ring.position = _ringCenter;
+                _ringVisual.position = _ringCenter + Vector3.up * 0.12f;
                 _ball.velocity = Vector3.zero;
                 _ball.transform.position = new Vector3(0f, 0.5f, 0f);
             }
@@ -518,7 +568,7 @@ namespace MagicIsland.Game01
             }
 
             if (index == 0 && enableVoice)
-                KidVisualFactory.Speak(enableTrack ? "沿着白云小路走，收集三颗星星，到云朵上睡觉觉" : "把星星送到云朵上睡觉觉");
+                KidVisualFactory.Speak(enableTrack ? "沿着亮亮的星光铁轨走，收集三颗星星，回云朵上的家" : "把星星送到云朵上睡觉觉");
         }
 
         private void FixedUpdate()
@@ -731,7 +781,7 @@ namespace MagicIsland.Game01
 
             // 云朵轻微呼吸（幅度很小，不会变大到遮挡）
             float pulse = 1f + Mathf.Sin(Time.time * 3f) * 0.03f;
-            _ringVisual.localScale = Vector3.one * (2.6f * pulse);
+            _ringVisual.localScale = Vector3.one * (3.6f * pulse);
 
             if (_ballVisual != null)
                 _ballVisual.localPosition = new Vector3(0f, 0.1f + Mathf.Sin(Time.time * 4f) * 0.02f, 0f);
