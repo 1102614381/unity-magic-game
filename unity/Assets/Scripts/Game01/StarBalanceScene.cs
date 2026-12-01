@@ -236,9 +236,10 @@ namespace MagicIsland.Game01
         // ============ 轨道玩法：路径生成 / 视觉 / 判定 ============
 
         /// <summary>
-        /// 每轮随机生成一条只有 3 个直角弯、不自交、无十字路口的星光大道。
-        /// 起点落在场地某条边并朝场地内出发；连续 4 段，每段之间随机左转或右转 90°。
-        /// 过滤掉越界、自交、两段贴太近的结果，保证三个转角素材和直线段都能顺滑接上。
+        /// 每轮随机生成一条只有 3 个直角弯、不自交、且【绝不封闭成环】的星光大道。
+        /// 从四角之一朝场地内部出发；三次转弯方向严格交替（左-右-左 或 右-左-右），
+        /// 得到 Z 字/阶梯形开口轨道，末端与起点相隔很远，不可能绕回起点形成"回"字闭环。
+        /// 三个转角放星星，终点是路径末端。
         /// </summary>
         private Vector2[] BuildRandomPath()
         {
@@ -246,25 +247,26 @@ namespace MagicIsland.Game01
             {
                 Vector2 p0;
                 Vector2 dir;
-                int side = Random.Range(0, 4);
-                switch (side)
+                float turn; // +1 = 左转，-1 = 右转（相对当前前进方向）
+                int corner = Random.Range(0, 4);
+                switch (corner)
                 {
-                    case 0: p0 = new Vector2(-7.6f, Random.Range(-4f, 4f)); dir = Vector2.right; break;
-                    case 1: p0 = new Vector2(7.6f, Random.Range(-4f, 4f)); dir = Vector2.left; break;
-                    case 2: p0 = new Vector2(Random.Range(-5f, 5f), -6.4f); dir = Vector2.up; break;
-                    default: p0 = new Vector2(Random.Range(-5f, 5f), 6.4f); dir = Vector2.down; break;
+                    case 0: p0 = new Vector2(-7.6f, -6.4f); dir = Vector2.right; turn =  1f; break; // 左下 → 右上
+                    case 1: p0 = new Vector2( 7.6f, -6.4f); dir = Vector2.left;  turn = -1f; break; // 右下 → 左上
+                    case 2: p0 = new Vector2(-7.6f,  6.4f); dir = Vector2.right; turn = -1f; break; // 左上 → 右下
+                    default: p0 = new Vector2(7.6f,  6.4f); dir = Vector2.left;  turn =  1f; break; // 右上 → 左下
                 }
 
                 var pts = new System.Collections.Generic.List<Vector2> { p0 };
                 for (int k = 0; k < 4; k++)
                 {
                     // 段长下限必须大于“两个转角臂长 + 一段可见直线”，否则直线片会被挤成小块
-                    float len = Random.Range(5.2f, 8f);
+                    float len = Random.Range(4.6f, 6.6f);
                     pts.Add(pts[pts.Count - 1] + dir * len);
                     if (k < 3)
                     {
-                        float turn = Random.value < 0.5f ? -1f : 1f;
                         dir = new Vector2(-dir.y * turn, dir.x * turn);
+                        turn = -turn; // 严格交替转向，杜绝封闭环形
                     }
                 }
 
@@ -275,6 +277,9 @@ namespace MagicIsland.Game01
                 }
                 if (!inside) continue;
 
+                // 开口校验：起点与终点必须离得足够远，否则仍可能视觉上像闭环
+                if (Vector2.Distance(pts[0], pts[4]) < 5f) continue;
+
                 // 不相邻的段不能相交、也不能贴太近，否则视觉上会像压叠的十字路口
                 if (SegmentsIntersect(pts[0], pts[1], pts[2], pts[3])) continue;
                 if (MinSegmentDistance(pts[0], pts[1], pts[2], pts[3]) < 2.9f) continue;
@@ -284,7 +289,7 @@ namespace MagicIsland.Game01
                 return pts.ToArray();
             }
 
-            // 兜底：极端随机失败时用一条不会自交的蛇形轨道
+            // 兜底：极端随机失败时用一条开口阶梯形轨道
             return new[]
             {
                 new Vector2(-7.2f, -4f), new Vector2(-1.8f, -4f),

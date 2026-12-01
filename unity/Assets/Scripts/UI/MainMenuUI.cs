@@ -75,8 +75,8 @@ namespace MagicIsland.UI
                 UIFactory.CreateImage(canvas.transform, "Background", UIFactory.Background);
             }
 
-            // 顶部标题栏（半透明白，保证圆润标题字在背景上清晰）
-            var header = new GameObject("Header", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            // 顶部只保留文字，不再铺半透明白底，避免把背景图虚化成一大片白块
+            var header = new GameObject("Header", typeof(RectTransform));
             header.transform.SetParent(canvas.transform, false);
             var headerRt = header.GetComponent<RectTransform>();
             headerRt.anchorMin = new Vector2(0f, 1f);
@@ -84,26 +84,25 @@ namespace MagicIsland.UI
             headerRt.pivot = new Vector2(0.5f, 1f);
             headerRt.sizeDelta = new Vector2(0f, 196f);
             headerRt.anchoredPosition = Vector2.zero;
-            var headerImg = header.GetComponent<UnityEngine.UI.Image>();
-            headerImg.color = new Color(1f, 1f, 1f, 0.74f);
-            headerImg.raycastTarget = false;
 
             var title = UIFactory.CreateText(header.transform, "魔法岛", 78, TextAnchor.MiddleCenter,
-                                             UIFactory.Primary, false);
+                                             Color.white, false);
             title.rectTransform.sizeDelta = new Vector2(0f, 108f);
             title.rectTransform.anchoredPosition = new Vector2(0f, -22f);
+            AddTextOutline(title, new Color(0.25f, 0.18f, 0.48f, 0.95f), 3f);
 
             _sessionText = UIFactory.CreateText(header.transform, "", 30, TextAnchor.MiddleCenter,
-                                                UIFactory.TextDark, false);
+                                                Color.white, false);
             _sessionText.rectTransform.sizeDelta = new Vector2(0f, 60f);
             _sessionText.rectTransform.anchoredPosition = new Vector2(0f, -134f);
+            AddTextOutline(_sessionText, new Color(0.15f, 0.12f, 0.32f, 0.9f), 2f);
 
-            // 四个游戏入口：直接贴在背景图对应的四座小岛上（坐标按 1080x1080 原图归一化）
-            // 左上星星岛 / 右上精灵岛 / 左下蘑菇岛 / 右下动物岛
-            CreateIslandButton(canvas.transform, new Vector2(0.215f, 0.80f), "G1  星星平衡岛", 1);
-            CreateIslandButton(canvas.transform, new Vector2(0.785f, 0.80f), "G2  寻找魔法精灵", 2);
-            CreateIslandButton(canvas.transform, new Vector2(0.215f, 0.47f), "G3  帮助森林伙伴", 3);
-            CreateIslandButton(canvas.transform, new Vector2(0.785f, 0.47f), "G4  魔法记忆森林", 4);
+            // 四个游戏入口：放在四座小岛图片的「正下方」，不再压在图片中央
+            // 归一化坐标按背景图 1536x1024 实测：上排岛底≈0.58，下排岛底≈0.07（从底部算起）
+            CreateIslandButton(canvas.transform, new Vector2(0.215f, 0.50f), "G1  睡觉星星岛", 1, 370f, 86f, 34f);
+            CreateIslandButton(canvas.transform, new Vector2(0.785f, 0.51f), "G2  寻找魔法精灵", 2, 370f, 86f, 34f);
+            CreateIslandButton(canvas.transform, new Vector2(0.215f, 0.04f), "G3  帮助森林伙伴", 3, 340f, 70f, 30f);
+            CreateIslandButton(canvas.transform, new Vector2(0.785f, 0.04f), "G4  魔法记忆森林", 4, 340f, 70f, 30f);
 
             _messageText = UIFactory.CreateText(canvas.transform, "", 28, TextAnchor.MiddleCenter,
                                                 UIFactory.PrimaryDark, false);
@@ -112,7 +111,7 @@ namespace MagicIsland.UI
             _messageText.rectTransform.sizeDelta = new Vector2(1000f, 70f);
             _messageText.rectTransform.anchoredPosition = new Vector2(0f, 132f);
 
-            // 底部返回按钮
+            // 底部返回按钮：只留文字，不要蓝紫色方框
             var endBtn = UIFactory.CreateButton(canvas.transform, "返回档案页", 92f, EndSessionAndBack, 34f);
             var endRt = endBtn.GetComponent<RectTransform>();
             endRt.anchorMin = new Vector2(0.5f, 0f);
@@ -120,10 +119,16 @@ namespace MagicIsland.UI
             endRt.pivot = new Vector2(0.5f, 0f);
             endRt.sizeDelta = new Vector2(560f, 92f);
             endRt.anchoredPosition = new Vector2(0f, 32f);
+            var endImg = endBtn.GetComponent<UnityEngine.UI.Image>();
+            if (endImg != null) endImg.color = Color.clear;              // 去掉紫色底框，保留点击区域
+            endBtn.transition = Selectable.Transition.None;              // 禁止悬停/点击时把底框重新染色
+            var endText = endBtn.GetComponentInChildren<Text>();
+            if (endText != null) AddTextOutline(endText, new Color(0.25f, 0.18f, 0.48f, 0.95f), 3f);
         }
 
-        /// <summary>在指定的小岛位置创建可点击的游戏入口（半透明圆润标签浮在岛上）。</summary>
-        private void CreateIslandButton(Transform parent, Vector2 anchor, string label, int taskId)
+        /// <summary>在小岛图片下方创建可点击的游戏入口标签。</summary>
+        private void CreateIslandButton(Transform parent, Vector2 anchor, string label, int taskId,
+                                        float width, float height, float fontSize)
         {
             var go = new GameObject("IslandButton_" + taskId, typeof(RectTransform),
                                     typeof(UnityEngine.UI.Image), typeof(Button));
@@ -132,14 +137,15 @@ namespace MagicIsland.UI
             rt.anchorMin = anchor;
             rt.anchorMax = anchor;
             rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(370f, 118f);
+            rt.sizeDelta = new Vector2(width, height);
             rt.anchoredPosition = Vector2.zero;
 
             var img = go.GetComponent<UnityEngine.UI.Image>();
-            img.color = new Color(0.30f, 0.22f, 0.58f, 0.88f); // 半透明紫色圆润底，白字清晰
+            img.color = Color.clear; // 不要蓝紫色方框，只保留文字（Image 仅作点击热区）
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = img;
+            btn.transition = Selectable.Transition.None; // 透明底在任何交互状态下都不重新染色
             var colors = btn.colors;
             colors.normalColor = Color.white;
             colors.highlightedColor = new Color(0.92f, 0.88f, 1f);
@@ -148,8 +154,16 @@ namespace MagicIsland.UI
             btn.colors = colors;
             btn.onClick.AddListener(() => EnterGame(taskId));
 
-            var text = UIFactory.CreateText(go.transform, label, 42, TextAnchor.MiddleCenter, Color.white, false);
+            var text = UIFactory.CreateText(go.transform, label, fontSize, TextAnchor.MiddleCenter, Color.white, false);
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            AddTextOutline(text, new Color(0.25f, 0.18f, 0.48f, 0.95f), 3f); // 深色描边保证白字在亮背景上也清楚
+        }
+
+        private static void AddTextOutline(Text text, Color color, float distance)
+        {
+            var outline = text.gameObject.AddComponent<Outline>();
+            outline.effectColor = color;
+            outline.effectDistance = new Vector2(distance, -distance);
         }
     }
 }
