@@ -47,15 +47,17 @@ namespace MagicIsland.Game01
         [Tooltip("星星超出场地时拉回来并反弹")]
         [SerializeField] private bool clampToPlayArea = true;
 
-        [Header("轨道玩法（保卫萝卜式路径 + 转弯星星加分）")]
-        [Tooltip("开启后星星需沿发光轨道滑行，转弯处收集星星；关闭则回到原来的自由滚动态")]
+        [Header("轨道玩法（保卫萝卜式白云路 + 三转角星星）")]
+        [Tooltip("开启后星星必须沿白云小路走，不能脱离轨道；关闭则回到原来的自由滚动态")]
         [SerializeField] private bool enableTrack = true;
-        [Tooltip("轨道半宽，星星偏离超过此距离会被轻轻拉回轨道")]
+        [Tooltip("白云小路的基础半宽（每回合略微变窄，形成难度递增）")]
         [SerializeField] private float trackHalfWidth = 1.7f;
-        [Tooltip("偏离轨道时的回归力大小")]
-        [SerializeField] private float trackGuideForce = 26f;
-        [Tooltip("转弯处星星的收集半径")]
+        [Tooltip("每回合把轨道半宽缩小一点")]
+        [SerializeField] private float trackNarrowPerTrial = 0.18f;
+        [Tooltip("转角处星星的收集半径")]
         [SerializeField] private float starPickupRadius = 1.25f;
+        [Tooltip("云块密铺间距（越小越连贯）")]
+        [SerializeField] private float cloudTileStep = 0.9f;
 
         private Rigidbody _ball;
         private Transform _ring;
@@ -94,7 +96,8 @@ namespace MagicIsland.Game01
         private int _bonusCollected;
         private Text _scoreText;                       // 右上角分数显示
         private float _pathProgress;                   // 当前球在轨道上的进度（0..1）
-        private int _offTrackCount;                    // 本轮出轨次数（写进 extra）
+        private int _offTrackCount;                    // 硬约束后恒为 0，仅为兼容 CSV extra 字段
+        private float _currentHalfWidth;               // 本回合轨道半宽（逐回合变窄）
 
         private void Start()
         {
@@ -205,48 +208,45 @@ namespace MagicIsland.Game01
 
         // ============ 轨道玩法：路径生成 / 视觉 / 判定 ============
 
-        /// <summary>按回合数生成一条难度递增的弯曲轨道（蛇形，转弯处放加分星星）。</summary>
-        private Vector2[] BuildPath(int trial)
+        /// <summary>
+        /// 每次都随机生成一条恰好 3 个直角转弯的白云轨道：
+        /// 起点(左侧) → 右 → 上下 → 左 → 上下(云朵终点)。
+        /// 3 个中间折点正好放 3 颗静止加分星星；所有点都落在场地内。
+        /// </summary>
+        private Vector2[] BuildRandomPath()
         {
-            // 三回合难度递增：转弯越来越多、路程越来越长
-            if (trial == 0)
-            {
-                // 简单：一个 S 弯
-                return new[]
-                {
-                    new Vector2(-7f, -6f), new Vector2(-7f, 2f),
-                    new Vector2(0f, 2f), new Vector2(0f, -5f), new Vector2(7f, -5f)
-                };
-            }
-            if (trial == 1)
-            {
-                // 中等：两个弯
-                return new[]
-                {
-                    new Vector2(-7f, 6f), new Vector2(-7f, -1f),
-                    new Vector2(-2f, -1f), new Vector2(-2f, 6f),
-                    new Vector2(3f, 6f), new Vector2(3f, -5f), new Vector2(7f, -5f)
-                };
-            }
-            // 困难：多个折返
-            return new[]
-            {
-                new Vector2(-7f, -6f), new Vector2(-7f, 5f),
-                new Vector2(-3f, 5f), new Vector2(-3f, -3f),
-                new Vector2(1f, -3f), new Vector2(1f, 5f),
-                new Vector2(5f, 5f), new Vector2(5f, -5f), new Vector2(7f, -5f)
-            };
+            const float xMin = -7f, xMax = 6.5f, yMin = -5.5f, yMax = 5.5f;
+
+            float y0 = Random.Range(-3.5f, 3.5f);
+            Vector2 p0 = new Vector2(xMin, y0);                       // 起点：玩家从这里出发
+
+            float x1 = Random.Range(2.5f, xMax);
+            Vector2 p1 = new Vector2(x1, y0);                         // 转角 1
+
+            // 转角 2：往与起点相反的方向折，保证这一段有足够长度
+            float y2 = y0 >= 0f ? Random.Range(yMin, -1.8f) : Random.Range(1.8f, yMax);
+            Vector2 p2 = new Vector2(x1, y2);                         // 转角 2
+
+            float x3 = Random.Range(xMin + 0.5f, -1.5f);
+            Vector2 p3 = new Vector2(x3, y2);                         // 转角 3
+
+            float y4 = y2 >= 0f ? Random.Range(yMin, -1.5f) : Random.Range(1.5f, yMax);
+            Vector2 p4 = new Vector2(x3, y4);                         // 终点：云朵在这里
+
+            return new[] { p0, p1, p2, p3, p4 };
         }
 
-        /// <summary>根据路径点重建轨道视觉（发光光点铺路 + 转弯处加分星星）与累计长度表。</summary>
+        /// <summary>根据随机路径重建白云轨道（云块密铺成实体小路 + 3 颗静止转角星星）与累计长度表。</summary>
         private void RebuildTrack(Quaternion faceCam)
         {
             if (_path == null || _path.Length < 2) return;
 
             // 清理上一条轨道
             if (_trackRoot != null) Destroy(_trackRoot);
-            _trackRoot = new GameObject("TrackPath");
-            _trackRoot.transform.rotation = faceCam;
+            _trackRoot = new GameObject("CloudTrackPath");
+            // 关键：父节点保持 identity。路径点是世界 XZ 坐标，若父节点带 faceCam 旋转，
+            // 子节点的 localPosition 会被旋转 → 云路整体镜像错位（之前发光点版本的 bug）。
+            _trackRoot.transform.rotation = Quaternion.identity;
 
             // 累计长度表
             _pathCumLen = new float[_path.Length];
@@ -257,28 +257,30 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 沿路径铺发光光点（每 0.55 单位一颗，密集连成一条发光小路）
-            var dotSprite = KidVisualFactory.LoadSprite("track_dot");
-            const float step = 0.55f;
+            // 沿路径密铺白云块，连成一条实体白云小路（像保卫萝卜的云道）
+            var cloudSprite = KidVisualFactory.LoadSprite("cloud_path");
+            if (cloudSprite == null) cloudSprite = KidVisualFactory.LoadSprite("cloud_station");
+            float roadWidth = _currentHalfWidth * 2f;
+            float step = Mathf.Max(0.35f, cloudTileStep);
             int index = 0;
-            for (float d = 0f; d <= _pathTotalLen; d += step)
+            // 起点前、终点后各多铺一块，让云路两端是圆润的云头而不是平切口
+            for (float d = -step; d <= _pathTotalLen + step; d += step)
             {
                 Vector2 p = PointOnPath(d);
-                var dot = new GameObject("TrackDot_" + index++);
-                dot.transform.SetParent(_trackRoot.transform, false);
-                dot.transform.localPosition = new Vector3(p.x, 0.09f, p.y);
-                dot.transform.localScale = Vector3.one * (0.5f + 0.12f * Mathf.Sin(d * 0.8f));
-                var sr = dot.AddComponent<SpriteRenderer>();
-                sr.sprite = dotSprite;
-                sr.color = index % 3 == 0
-                    ? new Color(0.75f, 0.92f, 1f, 0.95f)
-                    : new Color(0.55f, 0.78f, 1f, 0.8f);
-                sr.sortingOrder = 3;
+                var tile = new GameObject("CloudTile_" + index++);
+                tile.transform.SetParent(_trackRoot.transform, false);
+                tile.transform.localPosition = new Vector3(p.x, 0.08f, p.y);
+                tile.transform.rotation = faceCam;                       // 每块云单独正对相机，正立
+                tile.transform.localScale = new Vector3(roadWidth, roadWidth, 1f);
+                var sr = tile.AddComponent<SpriteRenderer>();
+                sr.sprite = cloudSprite;
+                sr.color = new Color(1f, 1f, 1f, 0.97f);
+                sr.sortingOrder = 2;                                     // 夜空地面之上、球之下
             }
 
-            // 转弯处（中间各折点）放加分星星
+            // 三个转角各放一颗静止加分星星（位置固定不移动，只做原地自转发光）
             var starSprite = KidVisualFactory.LoadSprite("icon_star_medal");
-            int turns = Mathf.Max(0, _path.Length - 2);
+            int turns = Mathf.Max(0, _path.Length - 2);                 // 5 个点 → 恰好 3 个中间转角
             _bonusStars = new GameObject[turns];
             _bonusTaken = new bool[turns];
             _bonusTotal = turns;
@@ -288,12 +290,12 @@ namespace MagicIsland.Game01
                 var go = new GameObject("BonusStar_" + i);
                 go.transform.SetParent(_trackRoot.transform, false);
                 go.transform.localPosition = new Vector3(_path[i].x, 0.35f, _path[i].y);
+                go.transform.rotation = faceCam;                         // 正对相机
                 go.transform.localScale = Vector3.one * 1.15f;
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = starSprite;
                 sr.sortingOrder = 9;
-                go.AddComponent<KidSpin>().degreesPerSecond = 60f;
-                go.AddComponent<KidBob>().amplitude = 5f;
+                go.AddComponent<KidSpin>().degreesPerSecond = 60f;       // 绕局部 Z 自转 = 屏幕内原地转
                 _bonusStars[i - 1] = go;
                 _bonusTaken[i - 1] = false;
             }
@@ -474,8 +476,9 @@ namespace MagicIsland.Game01
 
             if (enableTrack)
             {
-                // 生成一条难度递增的轨道；星星从起点出发，云朵终点在路径末端
-                _path = BuildPath(index);
+                // 每次都随机生成一条三转弯白云轨道；路随回合略微变窄，增加难度
+                _currentHalfWidth = Mathf.Max(0.9f, trackHalfWidth - trackNarrowPerTrial * index);
+                _path = BuildRandomPath();
                 RebuildTrack(faceCam);
                 Vector2 start = _path[0];
                 Vector2 end = _path[_path.Length - 1];
@@ -515,7 +518,7 @@ namespace MagicIsland.Game01
             }
 
             if (index == 0 && enableVoice)
-                KidVisualFactory.Speak(enableTrack ? "沿着发光的小路走，收集星星，到云朵上睡觉觉" : "把星星送到云朵上睡觉觉");
+                KidVisualFactory.Speak(enableTrack ? "沿着白云小路走，收集三颗星星，到云朵上睡觉觉" : "把星星送到云朵上睡觉觉");
         }
 
         private void FixedUpdate()
@@ -527,32 +530,44 @@ namespace MagicIsland.Game01
             }
             Vector3 force = ReadForce();
             if (enableDrift) force += DriftForce();
-            if (enableTrack) force += TrackGuideForce();
             _ball.AddForce(force);
             if (_ball.velocity.magnitude > maxSpeed)
                 _ball.velocity = _ball.velocity.normalized * maxSpeed;
+            // 严格约束：施加完力后立即把星星限制在白云路内，绝不脱轨
+            if (enableTrack) ConstrainToTrack();
             if (clampToPlayArea) ClampToPlayArea();
         }
 
         /// <summary>
-        /// 轨道引导：星星偏离轨道中心超过半宽时，施加一个指向轨道最近点的力，
-        /// 轻轻把它带回小路，避免小朋友彻底走丢；力度随偏离量增大。
+        /// 严格轨道约束：把星星位置投影回白云小路内部，并消除朝路外的速度分量。
+        /// 玩家只能沿云路移动，无法脱离轨道；飘动力表现为把星星往路边拽，需要不断修正。
         /// </summary>
-        private Vector3 TrackGuideForce()
+        private void ConstrainToTrack()
         {
-            if (_path == null || _path.Length < 2) return Vector3.zero;
+            if (_path == null || _path.Length < 2) return;
             var p = new Vector2(_ball.transform.position.x, _ball.transform.position.z);
             float dist;
-            Vector2 closest = ClosestOnPath(p, out dist);
-            if (dist <= trackHalfWidth) return Vector3.zero;
-            Vector2 dir = (closest - p).normalized;
-            float strength = trackGuideForce * Mathf.Min(1f, (dist - trackHalfWidth) / 1.2f + 0.35f);
-            return new Vector3(dir.x, 0f, dir.y) * strength;
+            Vector2 center = ClosestOnPath(p, out dist);
+
+            // 星星视觉半宽约 0.7，中心限制在云路内侧，保证星星不会压出云道边缘
+            float limit = Mathf.Max(0.35f, _currentHalfWidth - 0.7f);
+            if (dist <= limit) return;
+
+            Vector2 outward = (p - center).normalized;
+            Vector2 fixedPos = center + outward * limit;
+            _ball.transform.position = new Vector3(fixedPos.x, _ball.transform.position.y, fixedPos.y);
+
+            // 去掉朝路外的速度分量，保留沿路/朝内的分量 → 玩家仍可沿云路前进和转弯
+            Vector3 v = _ball.velocity;
+            Vector2 v2 = new Vector2(v.x, v.z);
+            float outSpeed = Vector2.Dot(v2, outward);
+            if (outSpeed > 0f) v2 -= outward * outSpeed;
+            _ball.velocity = new Vector3(v2.x, 0f, v2.y);
         }
 
         /// <summary>
-        /// 轨道玩法每帧更新：① 计算进度；② 经过转弯时吃掉加分星星；
-        /// ③ 出轨（远离轨道）计数并上报事件（写入 extra，不改变 CSV 列结构）。
+        /// 轨道玩法每帧更新：① 计算进度；② 经过转角时吃掉加分星星。
+        /// 严格约束由 ConstrainToTrack 在 FixedUpdate 中完成，不会再出轨。
         /// </summary>
         private void UpdateTrackPlay(GameEventManager events)
         {
@@ -595,18 +610,8 @@ namespace MagicIsland.Game01
                 }
             }
 
-            // 出轨计数：只在刚离开轨道带时记一次
-            bool off = dist > trackHalfWidth * 1.6f;
-            if (off && !_wasOffTrack)
-            {
-                _offTrackCount++;
-                if (events != null)
-                    events.Log(GameEvents.TargetExit, targetId: $"Track_T{_trialIndex + 1}",
-                               extra: $"off_track={_offTrackCount}");
-            }
-            _wasOffTrack = off;
+            // 严格约束后星星无法脱离白云路，_offTrackCount 恒为 0（保留字段仅为兼容 CSV extra）
         }
-        private bool _wasOffTrack;
         private Quaternion _cachedFaceCam;   // BuildWorld 里算好的精灵朝向，StartTrial 复用
 
         /// <summary>
