@@ -60,8 +60,6 @@ namespace MagicIsland.Game01
         [SerializeField] private float trackNarrowPerTrial = 0.08f;
         [Tooltip("转角处星星的收集半径")]
         [SerializeField] private float starPickupRadius = 1.15f;
-        [Tooltip("每段铁轨的最大长度（影响金色轨道片的铺法）")]
-        [SerializeField] private float railTileMaxLength = 5.2f;
 
         private Rigidbody _ball;
         private Transform _ring;
@@ -73,6 +71,7 @@ namespace MagicIsland.Game01
         private GameObject _holdCard;
         private Text _holdText;
         private GameObject _successPlate;
+        private Sprite _generatedRailSprite;                  // 程序化一次性生成的整条轨道贴图
 
         private Vector3 _ringCenter;
         private bool _inTarget;
@@ -319,30 +318,19 @@ namespace MagicIsland.Game01
             return best;
         }
 
-        /// <summary>
-        /// 计算转角素材在 faceCam 下的局部 Z 旋转角。
-        /// rail_corner 原图的两条臂朝“右”和“下”，经 faceCam 水平镜像后在屏幕上朝“左”和“下”。
-        /// 把这两条臂旋转到路径的“来路反向 + 去路方向”，得到四种朝向对应的角度。
-        /// </summary>
-        private static float CornerLocalAngleDeg(Vector2 dirIn, Vector2 dirOut)
-        {
-            float ax = -dirIn.x, ay = -dirIn.y;   // 来路反向的臂
-            float bx = dirOut.x, by = dirOut.y;   // 去路方向的臂
-            bool negX = ax < 0f || bx < 0f;
-            bool negZ = ay < 0f || by < 0f;
-            if (negX && negZ) return 0f;
-            if (!negX && negZ) return -90f;
-            if (negX && !negZ) return 90f;
-            return 180f;
-        }
-
         /// <summary>按当前随机路径重建金色星光大道，并在三个转角放静止加分星星。</summary>
         private void RebuildTrack(Quaternion faceCam)
         {
             if (_path == null || _path.Length < 2) return;
 
-            // 清理上一条轨道
+            // 清理上一条轨道（运行时生成的贴图/精灵需手动释放，否则每轮重建会泄漏）
             if (_trackRoot != null) Destroy(_trackRoot);
+            if (_generatedRailSprite != null)
+            {
+                if (_generatedRailSprite.texture != null) Destroy(_generatedRailSprite.texture);
+                Destroy(_generatedRailSprite);
+                _generatedRailSprite = null;
+            }
             _trackRoot = new GameObject("StarRailPath");
             // 父节点保持 identity：路径点是世界 XZ 坐标，避免子节点被 faceCam 旋转导致错位。
             _trackRoot.transform.rotation = Quaternion.identity;
@@ -356,63 +344,20 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 直线轨道片 + 三个圆弧转角素材；不再使用十字路口，轨道是单一无分叉路径
-            var railSprite = KidVisualFactory.LoadSprite("rail_gold");
-            if (railSprite == null) railSprite = KidVisualFactory.LoadSprite("cloud_path");
-            float railSpriteW = railSprite != null ? railSprite.bounds.size.x : 1f;
-            float railSpriteH = railSprite != null ? railSprite.bounds.size.y : 1f;
+            // 一次性程序化生成整条金色轨道贴图：按用户给的轨道素材风格（金黄踏面+枕木格纹+发光白边），
+            // 在当前随机路径上逐像素绘制成一整张图，整条轨道无拼接缝、转角天然圆润、风格完全统一。
             float roadWidth = _currentHalfWidth * 1.55f;
-            float overlap = roadWidth * 0.12f;
-            // 转角素材实测：世界边长 = roadWidth*1.98，轨道臂从中心伸约 0.97 倍 roadWidth。
-            // 直线两端各伸进转角一点点即可，过多会让短段反向；按段长比例限制，保证绝不倒置。
-            float jointInset = roadWidth * 0.97f;
-            int tileIndex = 0;
-            for (int i = 0; i < _path.Length - 1; i++)
+            _generatedRailSprite = BuildRailSprite(_path, roadWidth);
+            if (_generatedRailSprite != null)
             {
-                Vector2 seg = _path[i + 1] - _path[i];
-                float fullLen = seg.magnitude;
-                if (fullLen <= 0.001f) continue;
-                Vector2 tan = seg / fullLen;
-
-                // 两端让位最多各占 30% 段长，短段也至少留 40% 的直线，不会出现反向小块
-                float inset = Mathf.Min(jointInset, fullLen * 0.3f);
-                Vector2 a = _path[i] + (i > 0 ? tan * inset : Vector2.zero);
-                Vector2 b = _path[i + 1] - (i < _path.Length - 2 ? tan * inset : Vector2.zero);
-                float len = Vector2.Distance(a, b);
-                if (len <= 0.05f) continue;
-
-                // faceCam 平面里局部 X 对应世界 -X、局部 Y 对应世界 +Z
-                float angle = Mathf.Atan2(tan.y, -tan.x) * Mathf.Rad2Deg;
-                int count = Mathf.Max(1, Mathf.RoundToInt(len / Mathf.Max(1f, railTileMaxLength)));
-                float tileLen = len / count;
-
-                for (int j = 0; j < count; j++)
-                {
-                    Vector2 center = a + tan * (tileLen * (j + 0.5f));
-                    var tile = new GameObject("RailTile_" + tileIndex++);
-                    tile.transform.SetParent(_trackRoot.transform, false);
-                    tile.transform.localPosition = new Vector3(center.x, 0.08f, center.y);
-                    tile.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, angle);
-                    // Sprite.Create 的 PPU=图片宽度，所以 bounds 是 1 x (h/w)，这里换算成目标世界尺寸
-                    tile.transform.localScale = new Vector3(
-                        (tileLen + overlap) / railSpriteW,
-                        roadWidth / railSpriteH,
-                        1f);
-                    var sr = tile.AddComponent<SpriteRenderer>();
-                    sr.sprite = railSprite;
-                    sr.color = Color.white;
-                    sr.sortingOrder = 2;                                 // 夜空之上、转角之下
-                }
-            }
-
-            // 三个折点按各自的进入/离开方向自动摆正圆弧转角，不再有十字分叉
-            var cornerSprite = KidVisualFactory.LoadSprite("rail_corner");
-            for (int i = 1; i <= 3; i++)
-            {
-                Vector2 dirIn = _path[i] - _path[i - 1];
-                Vector2 dirOut = _path[i + 1] - _path[i];
-                float angle = CornerLocalAngleDeg(dirIn, dirOut);
-                AddRailJoint(faceCam, cornerSprite, _path[i], angle, roadWidth * 2.04f, "RailCorner_" + i);
+                var railGo = new GameObject("StarRailWhole");
+                railGo.transform.SetParent(_trackRoot.transform, false);
+                railGo.transform.position = new Vector3(0f, 0.08f, 0f);
+                railGo.transform.rotation = faceCam;
+                var railSr = railGo.AddComponent<SpriteRenderer>();
+                railSr.sprite = _generatedRailSprite;
+                railSr.color = Color.white;
+                railSr.sortingOrder = 2;                                 // 夜空之上、星星之下
             }
 
             // 三个转角各放一颗静止加分星星
@@ -439,21 +384,93 @@ namespace MagicIsland.Game01
             }
         }
 
-        /// <summary>在折点放置圆弧转角素材；localAngleDeg 是精灵局部 Z 旋转角。</summary>
-        private void AddRailJoint(Quaternion faceCam, Sprite sprite, Vector2 point,
-                                  float localAngleDeg, float worldSize, string name)
+        /// <summary>
+        /// 一次性生成整条轨道贴图。按用户给的金色轨道素材风格绘制：
+        /// 金黄踏面 + 枕木格纹 + 白色发光描边；转角由“到折线的最短距离”自然形成圆角。
+        /// 纹理按世界坐标铺满 x∈[-11,11]、z∈[-9.5,9.5]，faceCam 下局部 X 对应世界 -X。
+        /// </summary>
+        private static Sprite BuildRailSprite(Vector2[] path, float roadWidth)
         {
-            if (sprite == null || _trackRoot == null) return;
-            var go = new GameObject(name);
-            go.transform.SetParent(_trackRoot.transform, false);
-            go.transform.localPosition = new Vector3(point.x, 0.09f, point.y);
-            go.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, localAngleDeg);
-            go.transform.localScale = new Vector3(worldSize / sprite.bounds.size.x,
-                                                  worldSize / sprite.bounds.size.y, 1f);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = sprite;
-            sr.color = Color.white;
-            sr.sortingOrder = 3;                                          // 盖住直线轨道片的接缝
+            const int W = 880, H = 760, PPU = 40;
+            const float minX = -11f, minZ = -9.5f;
+
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.name = "StarRailWholeTexture";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            // 累计弧长（枕木纹理沿路径均匀铺开）
+            float[] cum = new float[path.Length];
+            for (int i = 1; i < path.Length; i++)
+                cum[i] = cum[i - 1] + Vector2.Distance(path[i - 1], path[i]);
+
+            float half = roadWidth * 0.5f;
+            float edge = 0.10f, glow = 0.42f, plankStep = 0.30f;
+            var pixels = new Color32[W * H];
+
+            for (int py = 0; py < H; py++)
+            {
+                float z = minZ + (py + 0.5f) / PPU;
+                for (int px = 0; px < W; px++)
+                {
+                    float x = -minX - (px + 0.5f) / PPU;
+
+                    // 到折线的最短距离 + 最近点弧长
+                    float bestD2 = float.MaxValue, bestS = 0f;
+                    for (int i = 0; i < path.Length - 1; i++)
+                    {
+                        Vector2 a = path[i], b = path[i + 1];
+                        float dx = b.x - a.x, dz = b.y - a.y;
+                        float segLen2 = dx * dx + dz * dz;
+                        if (segLen2 < 0.0001f) continue;
+                        float t = Mathf.Clamp01(((x - a.x) * dx + (z - a.y) * dz) / segLen2);
+                        float cx = a.x + dx * t, cz = a.y + dz * t;
+                        float ex = x - cx, ez = z - cz;
+                        float d2 = ex * ex + ez * ez;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestS = cum[i] + t * Mathf.Sqrt(segLen2);
+                        }
+                    }
+                    // 端点/折点也纳入，保证两端是圆头、转角是圆角
+                    for (int i = 0; i < path.Length; i++)
+                    {
+                        float ex = x - path[i].x, ez = z - path[i].y;
+                        float d2 = ex * ex + ez * ez;
+                        if (d2 < bestD2) { bestD2 = d2; bestS = cum[i]; }
+                    }
+
+                    float d = Mathf.Sqrt(bestD2);
+                    Color32 c = new Color32(0, 0, 0, 0);
+
+                    if (d > half && d <= half + glow)
+                    {
+                        float t = (half + glow - d) / glow;
+                        byte a = (byte)Mathf.Clamp(0.42f * t * t * 255f, 0f, 255f);
+                        c = new Color32(255, 232, 165, a);
+                    }
+                    else if (d <= half)
+                    {
+                        float ph = (bestS / plankStep) % 1f;
+                        float cr = (d / plankStep) % 1f;
+                        float shade = (ph < 0.16f ? 0.80f : 1f) * (cr < 0.07f ? 0.92f : 1f);
+                        float center = 1f - Mathf.Clamp01(d / half);
+                        float bright = 1f + 0.08f * center;
+                        byte r = (byte)Mathf.Clamp(250f * shade * bright, 0f, 255f);
+                        byte g = (byte)Mathf.Clamp(203f * shade * bright, 0f, 255f);
+                        byte b = (byte)Mathf.Clamp(112f * shade * bright, 0f, 255f);
+                        if (d > half - edge) { r = 255; g = 246; b = 205; }
+                        c = new Color32(r, g, b, 255);
+                    }
+
+                    pixels[py * W + px] = c;
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);                                      // 无 mipmap，省内存
+            return Sprite.Create(tex, new Rect(0, 0, W, H), new Vector2(0.5f, 0.5f), PPU);
         }
 
         /// <summary>路径上累计距离 d 处的位置（XZ）。</summary>
@@ -1012,6 +1029,15 @@ namespace MagicIsland.Game01
                         $"保持 {_holdTimer:0.0}/{holdSeconds:0}{trackInfo}";
         }
 
-        private void OnDestroy() { KidVisualFactory.ShutdownSpeech(); }
+        private void OnDestroy()
+        {
+            if (_generatedRailSprite != null)
+            {
+                if (_generatedRailSprite.texture != null) Destroy(_generatedRailSprite.texture);
+                Destroy(_generatedRailSprite);
+                _generatedRailSprite = null;
+            }
+            KidVisualFactory.ShutdownSpeech();
+        }
     }
 }
