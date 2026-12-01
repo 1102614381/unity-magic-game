@@ -259,7 +259,8 @@ namespace MagicIsland.Game01
                 var pts = new System.Collections.Generic.List<Vector2> { p0 };
                 for (int k = 0; k < 4; k++)
                 {
-                    float len = Random.Range(3.8f, 7f);
+                    // 段长下限必须大于“两个转角臂长 + 一段可见直线”，否则直线片会被挤成小块
+                    float len = Random.Range(5.2f, 8f);
                     pts.Add(pts[pts.Count - 1] + dir * len);
                     if (k < 3)
                     {
@@ -271,13 +272,15 @@ namespace MagicIsland.Game01
                 bool inside = true;
                 for (int i = 0; i < pts.Count; i++)
                 {
-                    if (Mathf.Abs(pts[i].x) > 8.3f || Mathf.Abs(pts[i].y) > 7.2f) { inside = false; break; }
+                    if (Mathf.Abs(pts[i].x) > 8.6f || Mathf.Abs(pts[i].y) > 7.4f) { inside = false; break; }
                 }
                 if (!inside) continue;
 
-                // 第 0 段与第 2 段不相邻：不能相交，也不能贴太近，否则视觉上会像十字路口
+                // 不相邻的段不能相交、也不能贴太近，否则视觉上会像压叠的十字路口
                 if (SegmentsIntersect(pts[0], pts[1], pts[2], pts[3])) continue;
                 if (MinSegmentDistance(pts[0], pts[1], pts[2], pts[3]) < 2.9f) continue;
+                if (SegmentsIntersect(pts[1], pts[2], pts[3], pts[4])) continue;
+                if (MinSegmentDistance(pts[1], pts[2], pts[3], pts[4]) < 2.9f) continue;
 
                 return pts.ToArray();
             }
@@ -360,7 +363,9 @@ namespace MagicIsland.Game01
             float railSpriteH = railSprite != null ? railSprite.bounds.size.y : 1f;
             float roadWidth = _currentHalfWidth * 1.55f;
             float overlap = roadWidth * 0.12f;
-            float jointInset = roadWidth * 0.92f;                         // 直线略微伸进转角素材，避免接缝漏底
+            // 转角素材实测：世界边长 = roadWidth*1.98，轨道臂从中心伸约 0.97 倍 roadWidth。
+            // 直线两端各伸进转角一点点即可，过多会让短段反向；按段长比例限制，保证绝不倒置。
+            float jointInset = roadWidth * 0.97f;
             int tileIndex = 0;
             for (int i = 0; i < _path.Length - 1; i++)
             {
@@ -369,9 +374,10 @@ namespace MagicIsland.Game01
                 if (fullLen <= 0.001f) continue;
                 Vector2 tan = seg / fullLen;
 
-                // 内部拐点两端都让位给转角素材；起点和终点保持在轨道末端
-                Vector2 a = _path[i] + (i > 0 ? tan * jointInset : Vector2.zero);
-                Vector2 b = _path[i + 1] - (i < _path.Length - 2 ? tan * jointInset : Vector2.zero);
+                // 两端让位最多各占 30% 段长，短段也至少留 40% 的直线，不会出现反向小块
+                float inset = Mathf.Min(jointInset, fullLen * 0.3f);
+                Vector2 a = _path[i] + (i > 0 ? tan * inset : Vector2.zero);
+                Vector2 b = _path[i + 1] - (i < _path.Length - 2 ? tan * inset : Vector2.zero);
                 float len = Vector2.Distance(a, b);
                 if (len <= 0.05f) continue;
 
@@ -406,7 +412,7 @@ namespace MagicIsland.Game01
                 Vector2 dirIn = _path[i] - _path[i - 1];
                 Vector2 dirOut = _path[i + 1] - _path[i];
                 float angle = CornerLocalAngleDeg(dirIn, dirOut);
-                AddRailJoint(faceCam, cornerSprite, _path[i], angle, roadWidth * 1.98f, "RailCorner_" + i);
+                AddRailJoint(faceCam, cornerSprite, _path[i], angle, roadWidth * 2.04f, "RailCorner_" + i);
             }
 
             // 三个转角各放一颗静止加分星星
@@ -433,7 +439,7 @@ namespace MagicIsland.Game01
             }
         }
 
-        /// <summary>在折点放置直角/十字轨道素材；localAngleDeg 是精灵局部 Z 旋转角。</summary>
+        /// <summary>在折点放置圆弧转角素材；localAngleDeg 是精灵局部 Z 旋转角。</summary>
         private void AddRailJoint(Quaternion faceCam, Sprite sprite, Vector2 point,
                                   float localAngleDeg, float worldSize, string name)
         {
