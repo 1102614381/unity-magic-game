@@ -7,9 +7,10 @@ using UnityEngine.UI;
 namespace MagicIsland.Game01
 {
     /// <summary>
-    /// G1 星星平衡岛 V3（低龄儿童版·深夜睡觉主题）：
-    /// 判定/事件与 V1.1 完全一致；视觉改为 2D 深夜星空 + 睡帽星星 + 白云站点。
-    /// 2D 精灵统一用 SpriteRenderer 且 rotation=identity（正面朝相机，绝不倒置）。
+    /// G1 睡觉星星岛（低龄儿童版·参考图复刻）：
+    /// 固定“回”字形金色星光大道，左侧出发，绕一圈叫醒三颗星星，最后到云上星星帐篷小屋睡觉。
+    /// 判定/事件与 V1.1 完全一致；视觉使用用户提供的夜空背景、金色轨道、帐篷小屋素材。
+    /// 2D 精灵统一用 SpriteRenderer 且正对相机，绝不倒置。
     /// 场景里只需一个空物体挂本脚本。
     /// </summary>
     public class StarBalanceScene : MonoBehaviour
@@ -32,6 +33,8 @@ namespace MagicIsland.Game01
         [Header("低龄儿童版选项")]
         [SerializeField] private bool enableVoice = true;
         [SerializeField] private bool showDebugInEditor = true;
+        [Tooltip("终点云上星星帐篷小屋的显示宽度（世界单位）")]
+        [SerializeField] private float houseVisualWidth = 4.6f;
 
         [Header("星星自己动（增加难度）")]
         [Tooltip("勾选后星星会持续飘动，需要不断修正才能停在云朵里")]
@@ -47,17 +50,17 @@ namespace MagicIsland.Game01
         [Tooltip("星星超出场地时拉回来并反弹")]
         [SerializeField] private bool clampToPlayArea = true;
 
-        [Header("轨道玩法（保卫萝卜式白云路 + 三转角星星）")]
-        [Tooltip("开启后星星必须沿白云小路走，不能脱离轨道；关闭则回到原来的自由滚动态")]
+        [Header("轨道玩法（金色星光大道 + 三转角星星）")]
+        [Tooltip("开启后星星必须沿金色轨道走，不能脱离轨道；关闭则回到原来的自由滚动态")]
         [SerializeField] private bool enableTrack = true;
-        [Tooltip("白云小路的基础半宽（每回合略微变窄，形成难度递增）")]
-        [SerializeField] private float trackHalfWidth = 1.7f;
+        [Tooltip("轨道的判定半宽（每回合略微变窄，形成难度递增）")]
+        [SerializeField] private float trackHalfWidth = 1.25f;
         [Tooltip("每回合把轨道半宽缩小一点")]
-        [SerializeField] private float trackNarrowPerTrial = 0.18f;
+        [SerializeField] private float trackNarrowPerTrial = 0.08f;
         [Tooltip("转角处星星的收集半径")]
-        [SerializeField] private float starPickupRadius = 1.25f;
-        [Tooltip("云块密铺间距（越小越连贯）")]
-        [SerializeField] private float cloudTileStep = 0.9f;
+        [SerializeField] private float starPickupRadius = 1.15f;
+        [Tooltip("每段铁轨的最大长度（影响金色轨道片的铺法）")]
+        [SerializeField] private float railTileMaxLength = 5.2f;
 
         private Rigidbody _ball;
         private Transform _ring;
@@ -67,6 +70,7 @@ namespace MagicIsland.Game01
         private Text _result;
         private Image _medal;
         private GameObject _holdCard;
+        private Text _holdText;
         private Image _holdFill;
         private GameObject _successPlate;
 
@@ -92,12 +96,14 @@ namespace MagicIsland.Game01
         private float _pathTotalLen;
         private GameObject[] _bonusStars;              // 转弯处的加分星星
         private bool[] _bonusTaken;
+        private int[] _bonusPathIndices;               // 三颗星星对应的路径折点索引
         private int _bonusTotal;
         private int _bonusCollected;
         private Text _scoreText;                       // 右上角分数显示
         private float _pathProgress;                   // 当前球在轨道上的进度（0..1）
         private int _offTrackCount;                    // 硬约束后恒为 0，仅为兼容 CSV extra 字段
         private float _currentHalfWidth;               // 本回合轨道半宽（逐回合变窄）
+        private bool _gateHintShown;                   // 星星没找齐时，本次停靠是否已提示过
 
         private void Start()
         {
@@ -114,7 +120,7 @@ namespace MagicIsland.Game01
                 var camGo = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
                 cam = camGo.GetComponent<Camera>();
             }
-            // 2D 俯视：相机正对 XZ 平面，夜空贴图作为底图
+            // 2D 俯视：相机正对 XZ 平面，用户提供的夜空图作为满屏底图
             cam.transform.position = new Vector3(0f, 18f, 0f);
             cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             cam.orthographic = true;
@@ -123,10 +129,12 @@ namespace MagicIsland.Game01
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.03f, 0.04f, 0.11f);
 
-            // 深夜星空底图：Unity 的 Plane 默认就水平（法线朝上），切勿旋转，否则会竖起来
+            // 夜空底图铺满整个可见区域（按相机宽高比缩放），不留下黑边
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             ground.name = "NightSkyGround";
-            ground.transform.localScale = new Vector3(2.4f, 1f, 2.4f); // 24 x 24
+            float halfH = cam.orthographicSize + 1f;
+            float halfW = halfH * Mathf.Max(1f, cam.aspect) + 1f;
+            ground.transform.localScale = new Vector3(halfW * 2f / 10f, 1f, halfH * 2f / 10f);
             var groundRenderer = ground.GetComponent<Renderer>();
             var nightTex = Resources.Load<Texture2D>("Art/bg_night_sky");
             var groundMat = MakeUnlit(nightTex != null ? Color.white : new Color(0.04f, 0.05f, 0.13f));
@@ -176,30 +184,29 @@ namespace MagicIsland.Game01
             ringGo.GetComponent<Renderer>().enabled = false;
             _ring = ringGo.transform;
 
-            // 终点视觉：云朵上的星星小屋。独立于判定圆柱，避免继承它的扁平缩放导致大小失控。
+            // 终点视觉：用户指定的“云上星星帐篷小屋”。独立于判定圆柱，避免继承扁平缩放。
             var ringVisualGo = new GameObject("StarHouseVisual");
             ringVisualGo.transform.position = new Vector3(0f, 0.12f, 0f);
             ringVisualGo.transform.rotation = faceCam;
-            ringVisualGo.transform.localScale = Vector3.one * 3.6f;
+            ringVisualGo.transform.localScale = new Vector3(houseVisualWidth, houseVisualWidth, 1f);
             var ringSr = ringVisualGo.AddComponent<SpriteRenderer>();
             var houseSprite = KidVisualFactory.LoadSprite("star_house");
             ringSr.sprite = houseSprite != null ? houseSprite : KidVisualFactory.LoadSprite("cloud_station");
             ringSr.sortingOrder = 5;
             _ringVisual = ringVisualGo.transform;
 
-            // 装饰：几颗小星星散落，营造夜空氛围（尺寸小，不遮挡玩法）
-            AddFlatSprite(faceCam, new Vector3(-8f, 0f, -4f), "icon_star_medal", 0.7f, 2);
-            AddFlatSprite(faceCam, new Vector3(8f, 0f, 3f), "icon_star_medal", 0.6f, 2);
-            AddFlatSprite(faceCam, new Vector3(-6f, 0f, 7f), "icon_star_medal", 0.5f, 2);
-            AddFlatSprite(faceCam, new Vector3(7f, 0f, -8f), "icon_star_medal", 0.55f, 2);
+            // 夜空背景已经带星星和月亮，这里只补几颗靠近轨道的小星光，避免画面太乱
+            AddFlatSprite(faceCam, new Vector3(-9.2f, 0f, 4.6f), "icon_star_medal", 0.55f, 2);
+            AddFlatSprite(faceCam, new Vector3(9.4f, 0f, 4.2f), "icon_star_medal", 0.5f, 2);
+            AddFlatSprite(faceCam, new Vector3(8.6f, 0f, -5.6f), "icon_star_medal", 0.45f, 2);
 
-            // 参考图风格：远处漂浮几朵柔和白云，营造云海夜空（在铁轨之下，不遮挡玩法）
+            // 参考图底部的大白云：放在铁轨之下，不遮挡玩法
             var floatCloud = KidVisualFactory.LoadSprite("cloud_float");
             if (floatCloud != null)
             {
-                AddCloudDeco(faceCam, floatCloud, new Vector3(-8.5f, 0f, 6.5f), 3.4f);
-                AddCloudDeco(faceCam, floatCloud, new Vector3(8.5f, 0f, -6.5f), 3.8f);
-                AddCloudDeco(faceCam, floatCloud, new Vector3(8f, 0f, 8f), 2.9f);
+                AddCloudDeco(faceCam, floatCloud, new Vector3(-10.5f, 0f, -8.2f), 5.2f);
+                AddCloudDeco(faceCam, floatCloud, new Vector3(10.5f, 0f, -8.2f), 5.4f);
+                AddCloudDeco(faceCam, floatCloud, new Vector3(-9.6f, 0f, 7.4f), 3.0f);
             }
         }
 
@@ -230,43 +237,31 @@ namespace MagicIsland.Game01
         // ============ 轨道玩法：路径生成 / 视觉 / 判定 ============
 
         /// <summary>
-        /// 每次都随机生成一条恰好 3 个直角转弯的白云轨道：
-        /// 起点(左侧) → 右 → 上下 → 左 → 上下(云朵终点)。
-        /// 3 个中间折点正好放 3 颗静止加分星星；所有点都落在场地内。
+        /// 按用户最终参考图复刻固定“回”字形星光大道：
+        /// 左侧尾巴出发 → 向上 → 向右 → 向下 → 向左回到 junction → 向下到帐篷小屋。
+        /// 三个转角放 3 颗静止加分星星；终点固定在左下云朵上。
         /// </summary>
-        private Vector2[] BuildRandomPath()
+        private Vector2[] BuildReferencePath()
         {
-            const float xMin = -7f, xMax = 6.5f, yMin = -5.5f, yMax = 5.5f;
-
-            float y0 = Random.Range(-3.5f, 3.5f);
-            Vector2 p0 = new Vector2(xMin, y0);                       // 起点：玩家从这里出发
-
-            float x1 = Random.Range(2.5f, xMax);
-            Vector2 p1 = new Vector2(x1, y0);                         // 转角 1
-
-            // 转角 2：往与起点相反的方向折，保证这一段有足够长度
-            float y2 = y0 >= 0f ? Random.Range(yMin, -1.8f) : Random.Range(1.8f, yMax);
-            Vector2 p2 = new Vector2(x1, y2);                         // 转角 2
-
-            float x3 = Random.Range(xMin + 0.5f, -1.5f);
-            Vector2 p3 = new Vector2(x3, y2);                         // 转角 3
-
-            float y4 = y2 >= 0f ? Random.Range(yMin, -1.5f) : Random.Range(1.5f, yMax);
-            Vector2 p4 = new Vector2(x3, y4);                         // 终点：云朵在这里
-
-            return new[] { p0, p1, p2, p3, p4 };
+            Vector2 p0 = new Vector2(-8.4f, -1.2f);   // 起点：左侧尾巴
+            Vector2 p1 = new Vector2(-4.2f, -1.2f);   // 回到 junction
+            Vector2 p2 = new Vector2(-4.2f, 2.8f);    // 转角 1：左上
+            Vector2 p3 = new Vector2(4.6f, 2.8f);     // 转角 2：右上
+            Vector2 p4 = new Vector2(4.6f, -1.2f);    // 转角 3：右下
+            Vector2 p5 = new Vector2(-4.2f, -1.2f);   // 回到 junction（与 p1 重合）
+            Vector2 p6 = new Vector2(-4.2f, -3.4f);   // 终点：星星帐篷小屋
+            return new[] { p0, p1, p2, p3, p4, p5, p6 };
         }
 
-        /// <summary>根据随机路径重建白云轨道（云块密铺成实体小路 + 3 颗静止转角星星）与累计长度表。</summary>
+        /// <summary>按固定参考路径重建金色星光大道，并在三个转角放静止加分星星。</summary>
         private void RebuildTrack(Quaternion faceCam)
         {
             if (_path == null || _path.Length < 2) return;
 
             // 清理上一条轨道
             if (_trackRoot != null) Destroy(_trackRoot);
-            _trackRoot = new GameObject("CloudTrackPath");
-            // 关键：父节点保持 identity。路径点是世界 XZ 坐标，若父节点带 faceCam 旋转，
-            // 子节点的 localPosition 会被旋转 → 云路整体镜像错位（之前发光点版本的 bug）。
+            _trackRoot = new GameObject("StarRailPath");
+            // 父节点保持 identity：路径点是世界 XZ 坐标，避免子节点被 faceCam 旋转导致错位。
             _trackRoot.transform.rotation = Quaternion.identity;
 
             // 累计长度表
@@ -278,49 +273,65 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 沿路径密铺发光金色铁轨（星光大道）：每块按路径切线方向旋转，连成一条弯曲铁轨
+            // 用用户给的金色轨道素材铺路：每段按长度切成合适的片，片内星星格子不被拉长变形
             var railSprite = KidVisualFactory.LoadSprite("rail_gold");
             if (railSprite == null) railSprite = KidVisualFactory.LoadSprite("cloud_path");
-            float roadWidth = _currentHalfWidth * 2f;
-            float step = Mathf.Max(0.35f, cloudTileStep);
-            int index = 0;
-            for (float d = 0f; d <= _pathTotalLen; d += step)
+            float railSpriteW = railSprite != null ? railSprite.bounds.size.x : 1f;
+            float railSpriteH = railSprite != null ? railSprite.bounds.size.y : 1f;
+            float roadWidth = _currentHalfWidth * 1.55f;
+            float overlap = roadWidth * 0.22f;                            // 转角处略微重叠，避免缝隙
+            int tileIndex = 0;
+            for (int i = 0; i < _path.Length - 1; i++)
             {
-                Vector2 p = PointOnPath(d);
-                Vector2 tan = TangentOnPath(d);
-                // faceCam 平面里：局部 X 对应世界 -X，局部 Y 对应世界 +Z
+                Vector2 seg = _path[i + 1] - _path[i];
+                float len = seg.magnitude;
+                if (len <= 0.001f) continue;
+                Vector2 tan = seg / len;
+                // faceCam 平面里局部 X 对应世界 -X、局部 Y 对应世界 +Z
                 float angle = Mathf.Atan2(tan.y, -tan.x) * Mathf.Rad2Deg;
-                var tile = new GameObject("RailTile_" + index++);
-                tile.transform.SetParent(_trackRoot.transform, false);
-                tile.transform.localPosition = new Vector3(p.x, 0.08f, p.y);
-                tile.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, angle);
-                tile.transform.localScale = new Vector3(step * 1.35f, roadWidth * 0.62f, 1f);
-                var sr = tile.AddComponent<SpriteRenderer>();
-                sr.sprite = railSprite;
-                sr.color = Color.white;
-                sr.sortingOrder = 2;                                     // 夜空地面之上、球之下
+                int count = Mathf.Max(1, Mathf.RoundToInt(len / Mathf.Max(1f, railTileMaxLength)));
+                float tileLen = len / count;
+
+                for (int j = 0; j < count; j++)
+                {
+                    Vector2 center = _path[i] + tan * (tileLen * (j + 0.5f));
+                    var tile = new GameObject("RailTile_" + tileIndex++);
+                    tile.transform.SetParent(_trackRoot.transform, false);
+                    tile.transform.localPosition = new Vector3(center.x, 0.08f, center.y);
+                    tile.transform.rotation = faceCam * Quaternion.Euler(0f, 0f, angle);
+                    // Sprite.Create 的 PPU=图片宽度，所以 bounds 是 1 x (h/w)，这里换算成目标世界尺寸
+                    tile.transform.localScale = new Vector3(
+                        (tileLen + overlap) / railSpriteW,
+                        roadWidth / railSpriteH,
+                        1f);
+                    var sr = tile.AddComponent<SpriteRenderer>();
+                    sr.sprite = railSprite;
+                    sr.color = Color.white;
+                    sr.sortingOrder = 2;                                 // 夜空之上、星星之下
+                }
             }
 
-            // 三个转角各放一颗静止加分星星（位置固定不移动，只做原地自转发光）
+            // 三个转角（左上 / 右上 / 右下）各放一颗静止加分星星
+            _bonusPathIndices = new[] { 2, 3, 4 };
             var starSprite = KidVisualFactory.LoadSprite("icon_star_medal");
-            int turns = Mathf.Max(0, _path.Length - 2);                 // 5 个点 → 恰好 3 个中间转角
-            _bonusStars = new GameObject[turns];
-            _bonusTaken = new bool[turns];
-            _bonusTotal = turns;
+            _bonusStars = new GameObject[_bonusPathIndices.Length];
+            _bonusTaken = new bool[_bonusPathIndices.Length];
+            _bonusTotal = _bonusPathIndices.Length;
             _bonusCollected = 0;
-            for (int i = 1; i < _path.Length - 1; i++)
+            for (int i = 0; i < _bonusPathIndices.Length; i++)
             {
-                var go = new GameObject("BonusStar_" + i);
+                int pointIndex = _bonusPathIndices[i];
+                var go = new GameObject("BonusStar_" + pointIndex);
                 go.transform.SetParent(_trackRoot.transform, false);
-                go.transform.localPosition = new Vector3(_path[i].x, 0.35f, _path[i].y);
+                go.transform.localPosition = new Vector3(_path[pointIndex].x, 0.35f, _path[pointIndex].y);
                 go.transform.rotation = faceCam;                         // 正对相机
                 go.transform.localScale = Vector3.one * 1.15f;
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = starSprite;
                 sr.sortingOrder = 9;
-                go.AddComponent<KidSpin>().degreesPerSecond = 60f;       // 绕局部 Z 自转 = 屏幕内原地转
-                _bonusStars[i - 1] = go;
-                _bonusTaken[i - 1] = false;
+                go.AddComponent<KidSpin>().degreesPerSecond = 60f;
+                _bonusStars[i] = go;
+                _bonusTaken[i] = false;
             }
         }
 
@@ -389,16 +400,25 @@ namespace MagicIsland.Game01
             var canvas = UIFactory.CreateCanvas("Canvas_G1", false);
 
             var starIcon = KidVisualFactory.LoadSprite("icon_star_medal");
-            KidVisualFactory.CreateSpriteImage(canvas.transform, starIcon, 70f, 70f,
-                                               new Vector2(0.5f, 1f), new Vector2(0f, -56f), "TitleStar");
-            var title = UIFactory.CreateText(canvas.transform, "睡觉星星岛", 38, TextAnchor.UpperCenter,
-                                             Color.white, false);
+            var titleSleepyStar = KidVisualFactory.LoadSprite("star_sleepy");
+            KidVisualFactory.CreateSpriteImage(canvas.transform,
+                                               titleSleepyStar != null ? titleSleepyStar : starIcon,
+                                               92f, 92f,
+                                               new Vector2(0.5f, 1f), new Vector2(0f, -34f), "TitleStar");
+            var title = UIFactory.CreateText(canvas.transform, "睡觉星星岛", 44, TextAnchor.UpperCenter,
+                                             KidVisualFactory.CandyYellow, false);
             var titleRt = title.rectTransform;
             titleRt.anchorMin = new Vector2(0.5f, 1f);
             titleRt.anchorMax = new Vector2(0.5f, 1f);
             titleRt.pivot = new Vector2(0.5f, 1f);
-            titleRt.sizeDelta = new Vector2(400f, 66f);
-            titleRt.anchoredPosition = new Vector2(0f, -104f);
+            titleRt.sizeDelta = new Vector2(460f, 78f);
+            titleRt.anchoredPosition = new Vector2(0f, -120f);
+            var titleOutline = title.gameObject.AddComponent<Outline>();
+            titleOutline.effectColor = new Color(0.85f, 0.42f, 0.12f, 1f);
+            titleOutline.effectDistance = new Vector2(3f, -3f);
+            var titleShadow = title.gameObject.AddComponent<Shadow>();
+            titleShadow.effectColor = new Color(0.20f, 0.10f, 0.38f, 0.85f);
+            titleShadow.effectDistance = new Vector2(0f, -6f);
 
             // 玩法提示：只保留魔法棒图片，单独挂在画面最左上角（无方块底色、无文字）
             var wandIcon = KidVisualFactory.LoadSprite("wand_magic");
@@ -432,6 +452,7 @@ namespace MagicIsland.Game01
 
             var holdText = UIFactory.CreateText(_holdCard.transform, "回家中", 50, TextAnchor.MiddleCenter,
                                                 new Color(0.36f, 0.24f, 0.55f), false);
+            _holdText = holdText;
             var htRt = holdText.rectTransform;
             htRt.anchorMin = Vector2.zero;
             htRt.anchorMax = Vector2.one;
@@ -519,14 +540,15 @@ namespace MagicIsland.Game01
             _driftNextChange = 0f;
             _driftGustUntil = 0f;
             _trialStartTime = Time.realtimeSinceStartup;
+            _gateHintShown = false;
 
             Quaternion faceCam = _cachedFaceCam;
 
             if (enableTrack)
             {
-                // 每次都随机生成一条三转弯白云轨道；路随回合略微变窄，增加难度
-                _currentHalfWidth = Mathf.Max(0.9f, trackHalfWidth - trackNarrowPerTrial * index);
-                _path = BuildRandomPath();
+                // 固定参考图轨道；路随回合略微变窄，增加难度
+                _currentHalfWidth = Mathf.Max(0.82f, trackHalfWidth - trackNarrowPerTrial * index);
+                _path = BuildReferencePath();
                 RebuildTrack(faceCam);
                 Vector2 start = _path[0];
                 Vector2 end = _path[_path.Length - 1];
@@ -568,7 +590,7 @@ namespace MagicIsland.Game01
             }
 
             if (index == 0 && enableVoice)
-                KidVisualFactory.Speak(enableTrack ? "沿着亮亮的星光铁轨走，收集三颗星星，回云朵上的家" : "把星星送到云朵上睡觉觉");
+                KidVisualFactory.Speak(enableTrack ? "沿着金色星光大道走，叫醒三颗小星星，回云朵上的家" : "把星星送到云朵上睡觉觉");
         }
 
         private void FixedUpdate()
@@ -645,7 +667,8 @@ namespace MagicIsland.Game01
                 for (int i = 0; i < _bonusStars.Length; i++)
                 {
                     if (_bonusTaken[i] || _bonusStars[i] == null) continue;
-                    Vector2 starPos = _path[i + 1]; // 转弯折点与视觉星星一一对应
+                    int pointIndex = _bonusPathIndices[i];
+                    Vector2 starPos = _path[pointIndex]; // 三个左上角/右上角/右下角折点
                     if (Vector2.Distance(p, starPos) <= starPickupRadius)
                     {
                         _bonusTaken[i] = true;
@@ -653,7 +676,7 @@ namespace MagicIsland.Game01
                         Destroy(_bonusStars[i]);
                         if (_scoreText != null) _scoreText.text = $"★ {_bonusCollected}/{_bonusTotal}";
                         if (events != null)
-                            events.Log(GameEvents.ActionEnd, targetId: $"BonusStar_{i + 1}", isCorrect: true,
+                            events.Log(GameEvents.ActionEnd, targetId: $"BonusStar_{pointIndex}", isCorrect: true,
                                        extra: $"collected={_bonusCollected}/{_bonusTotal}");
                         if (enableVoice) KidVisualFactory.Speak("找到一颗星星！");
                     }
@@ -752,19 +775,38 @@ namespace MagicIsland.Game01
             Vector2 ringPos = new Vector2(_ringCenter.x, _ringCenter.z);
             bool inside = Vector2.Distance(ballPos, ringPos) <= targetRadius;
 
-            if (inside && !_inTarget && !_trialDone)
+            bool readyToDock = !enableTrack || _bonusCollected >= _bonusTotal;
+
+            if (inside && !readyToDock && !_trialDone)
+            {
+                // 还没叫醒三颗星星：只给温和提示，不进入停留判定，也不记目标进入事件
+                _holdCard.SetActive(true);
+                if (_holdText != null) _holdText.text = "先找星星哦";
+                _holdFill.fillAmount = 0f;
+                if (!_gateHintShown)
+                {
+                    _gateHintShown = true;
+                    if (enableVoice) KidVisualFactory.Speak("先把三颗小星星叫醒吧");
+                }
+            }
+            else if (inside && readyToDock && !_inTarget && !_trialDone)
             {
                 _inTarget = true;
+                if (_holdText != null) _holdText.text = "回家中";
                 if (events != null) events.Log(GameEvents.TargetEnter, targetId: $"Ring_T{_trialIndex + 1}");
                 if (enableVoice) KidVisualFactory.Speak("停住，棒！");
             }
-            else if (!inside && _inTarget)
+            else if (!inside)
             {
-                _inTarget = false;
-                if (_enteredOnce) _outOfTargetCount++;
-                if (events != null) events.Log(GameEvents.TargetExit, targetId: $"Ring_T{_trialIndex + 1}");
+                if (_inTarget)
+                {
+                    _inTarget = false;
+                    if (_enteredOnce) _outOfTargetCount++;
+                    if (events != null) events.Log(GameEvents.TargetExit, targetId: $"Ring_T{_trialIndex + 1}");
+                }
                 _holdTimer = 0f;
                 _holdCard.SetActive(false);
+                _gateHintShown = false;
             }
 
             if (_inTarget)
@@ -779,9 +821,10 @@ namespace MagicIsland.Game01
             // 轨道玩法：更新进度、收集转弯星星、统计出轨
             if (enableTrack && !_trialDone) UpdateTrackPlay(events);
 
-            // 云朵轻微呼吸（幅度很小，不会变大到遮挡）
+            // 帐篷小屋轻微呼吸（幅度很小，不会变大到遮挡）
             float pulse = 1f + Mathf.Sin(Time.time * 3f) * 0.03f;
-            _ringVisual.localScale = Vector3.one * (3.6f * pulse);
+            float houseScale = houseVisualWidth * pulse;
+            _ringVisual.localScale = new Vector3(houseScale, houseScale, 1f);
 
             if (_ballVisual != null)
                 _ballVisual.localPosition = new Vector3(0f, 0.1f + Mathf.Sin(Time.time * 4f) * 0.02f, 0f);
