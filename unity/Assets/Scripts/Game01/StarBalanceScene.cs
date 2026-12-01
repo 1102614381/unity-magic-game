@@ -7,8 +7,9 @@ using UnityEngine.UI;
 namespace MagicIsland.Game01
 {
     /// <summary>
-    /// G1 睡觉星星岛（低龄儿童版·参考图复刻）：
-    /// 固定“回”字形金色星光大道，左侧出发，绕一圈叫醒三颗星星，最后到云上星星帐篷小屋睡觉。
+    /// G1 睡觉星星岛（低龄儿童版）：
+    /// 每轮随机生成一条“三次转弯、不自交、无十字路口”的金色星光大道；
+    /// 三个转角各有一颗星星，终点是云上星星帐篷小屋。
     /// 判定/事件与 V1.1 完全一致；视觉使用用户提供的夜空背景、金色轨道、帐篷小屋素材。
     /// 2D 精灵统一用 SpriteRenderer 且正对相机，绝不倒置。
     /// 场景里只需一个空物体挂本脚本。
@@ -236,23 +237,103 @@ namespace MagicIsland.Game01
         // ============ 轨道玩法：路径生成 / 视觉 / 判定 ============
 
         /// <summary>
-        /// 按用户最终参考图复刻固定“回”字形星光大道：
-        /// 左侧尾巴出发 → 向上 → 向右 → 向下 → 向左回到 junction → 向下到帐篷小屋。
-        /// 三个转角放 3 颗静止加分星星；终点固定在左下云朵上。
+        /// 每轮随机生成一条只有 3 个直角弯、不自交、无十字路口的星光大道。
+        /// 起点落在场地某条边并朝场地内出发；连续 4 段，每段之间随机左转或右转 90°。
+        /// 过滤掉越界、自交、两段贴太近的结果，保证三个转角素材和直线段都能顺滑接上。
         /// </summary>
-        private Vector2[] BuildReferencePath()
+        private Vector2[] BuildRandomPath()
         {
-            Vector2 p0 = new Vector2(-8.4f, -1.2f);   // 起点：左侧尾巴
-            Vector2 p1 = new Vector2(-4.2f, -1.2f);   // 回到 junction
-            Vector2 p2 = new Vector2(-4.2f, 2.8f);    // 转角 1：左上
-            Vector2 p3 = new Vector2(4.6f, 2.8f);     // 转角 2：右上
-            Vector2 p4 = new Vector2(4.6f, -1.2f);    // 转角 3：右下
-            Vector2 p5 = new Vector2(-4.2f, -1.2f);   // 回到 junction（与 p1 重合）
-            Vector2 p6 = new Vector2(-4.2f, -3.4f);   // 终点：星星帐篷小屋
-            return new[] { p0, p1, p2, p3, p4, p5, p6 };
+            for (int attempt = 0; attempt < 240; attempt++)
+            {
+                Vector2 p0;
+                Vector2 dir;
+                int side = Random.Range(0, 4);
+                switch (side)
+                {
+                    case 0: p0 = new Vector2(-7.6f, Random.Range(-4f, 4f)); dir = Vector2.right; break;
+                    case 1: p0 = new Vector2(7.6f, Random.Range(-4f, 4f)); dir = Vector2.left; break;
+                    case 2: p0 = new Vector2(Random.Range(-5f, 5f), -6.4f); dir = Vector2.up; break;
+                    default: p0 = new Vector2(Random.Range(-5f, 5f), 6.4f); dir = Vector2.down; break;
+                }
+
+                var pts = new System.Collections.Generic.List<Vector2> { p0 };
+                for (int k = 0; k < 4; k++)
+                {
+                    float len = Random.Range(3.8f, 7f);
+                    pts.Add(pts[pts.Count - 1] + dir * len);
+                    if (k < 3)
+                    {
+                        float turn = Random.value < 0.5f ? -1f : 1f;
+                        dir = new Vector2(-dir.y * turn, dir.x * turn);
+                    }
+                }
+
+                bool inside = true;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    if (Mathf.Abs(pts[i].x) > 8.3f || Mathf.Abs(pts[i].y) > 7.2f) { inside = false; break; }
+                }
+                if (!inside) continue;
+
+                // 第 0 段与第 2 段不相邻：不能相交，也不能贴太近，否则视觉上会像十字路口
+                if (SegmentsIntersect(pts[0], pts[1], pts[2], pts[3])) continue;
+                if (MinSegmentDistance(pts[0], pts[1], pts[2], pts[3]) < 2.9f) continue;
+
+                return pts.ToArray();
+            }
+
+            // 兜底：极端随机失败时用一条不会自交的蛇形轨道
+            return new[]
+            {
+                new Vector2(-7.2f, -4f), new Vector2(-1.8f, -4f),
+                new Vector2(-1.8f, 1f), new Vector2(4.2f, 1f), new Vector2(4.2f, 5f)
+            };
         }
 
-        /// <summary>按固定参考路径重建金色星光大道，并在三个转角放静止加分星星。</summary>
+        private static float Cross2(Vector2 a, Vector2 b) { return a.x * b.y - a.y * b.x; }
+
+        private static bool SegmentsIntersect(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+        {
+            float d1 = Cross2(d - c, a - c), d2 = Cross2(d - c, b - c);
+            float d3 = Cross2(b - a, c - a), d4 = Cross2(b - a, d - a);
+            return ((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f)) &&
+                   ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f));
+        }
+
+        private static float MinSegmentDistance(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+        {
+            float best = float.MaxValue;
+            for (int i = 0; i <= 20; i++)
+            {
+                Vector2 p = Vector2.Lerp(a, b, i / 20f);
+                for (int j = 0; j <= 20; j++)
+                {
+                    Vector2 q = Vector2.Lerp(c, d, j / 20f);
+                    float dist = Vector2.Distance(p, q);
+                    if (dist < best) best = dist;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 计算转角素材在 faceCam 下的局部 Z 旋转角。
+        /// rail_corner 原图的两条臂朝“右”和“下”，经 faceCam 水平镜像后在屏幕上朝“左”和“下”。
+        /// 把这两条臂旋转到路径的“来路反向 + 去路方向”，得到四种朝向对应的角度。
+        /// </summary>
+        private static float CornerLocalAngleDeg(Vector2 dirIn, Vector2 dirOut)
+        {
+            float ax = -dirIn.x, ay = -dirIn.y;   // 来路反向的臂
+            float bx = dirOut.x, by = dirOut.y;   // 去路方向的臂
+            bool negX = ax < 0f || bx < 0f;
+            bool negZ = ay < 0f || by < 0f;
+            if (negX && negZ) return 0f;
+            if (!negX && negZ) return -90f;
+            if (negX && !negZ) return 90f;
+            return 180f;
+        }
+
+        /// <summary>按当前随机路径重建金色星光大道，并在三个转角放静止加分星星。</summary>
         private void RebuildTrack(Quaternion faceCam)
         {
             if (_path == null || _path.Length < 2) return;
@@ -272,7 +353,7 @@ namespace MagicIsland.Game01
                 if (i < _path.Length - 1) _pathTotalLen += Vector2.Distance(_path[i], _path[i + 1]);
             }
 
-            // 直线轨道片 + 用户给的直角/十字转角素材，避免转角处直线互相压叠
+            // 直线轨道片 + 三个圆弧转角素材；不再使用十字路口，轨道是单一无分叉路径
             var railSprite = KidVisualFactory.LoadSprite("rail_gold");
             if (railSprite == null) railSprite = KidVisualFactory.LoadSprite("cloud_path");
             float railSpriteW = railSprite != null ? railSprite.bounds.size.x : 1f;
@@ -318,16 +399,18 @@ namespace MagicIsland.Game01
                 }
             }
 
-            // 左侧 junction 是四向路口；另外三个折点用直角素材
-            var crossSprite = KidVisualFactory.LoadSprite("rail_cross");
+            // 三个折点按各自的进入/离开方向自动摆正圆弧转角，不再有十字分叉
             var cornerSprite = KidVisualFactory.LoadSprite("rail_corner");
-            AddRailJoint(faceCam, crossSprite, _path[1], 0f, roadWidth * 2.19f, "RailCross");
-            AddRailJoint(faceCam, cornerSprite, _path[2], -90f, roadWidth * 1.98f, "RailCorner_TopLeft");
-            AddRailJoint(faceCam, cornerSprite, _path[3], 0f, roadWidth * 1.98f, "RailCorner_TopRight");
-            AddRailJoint(faceCam, cornerSprite, _path[4], 90f, roadWidth * 1.98f, "RailCorner_BottomRight");
+            for (int i = 1; i <= 3; i++)
+            {
+                Vector2 dirIn = _path[i] - _path[i - 1];
+                Vector2 dirOut = _path[i + 1] - _path[i];
+                float angle = CornerLocalAngleDeg(dirIn, dirOut);
+                AddRailJoint(faceCam, cornerSprite, _path[i], angle, roadWidth * 1.98f, "RailCorner_" + i);
+            }
 
-            // 三个转角（左上 / 右上 / 右下）各放一颗静止加分星星
-            _bonusPathIndices = new[] { 2, 3, 4 };
+            // 三个转角各放一颗静止加分星星
+            _bonusPathIndices = new[] { 1, 2, 3 };
             var starSprite = KidVisualFactory.LoadSprite("icon_star_medal");
             _bonusStars = new GameObject[_bonusPathIndices.Length];
             _bonusTaken = new bool[_bonusPathIndices.Length];
@@ -565,9 +648,9 @@ namespace MagicIsland.Game01
 
             if (enableTrack)
             {
-                // 固定参考图轨道；路随回合略微变窄，增加难度
+                // 每轮随机生成一条新的无十字轨道；路随回合略微变窄，增加难度
                 _currentHalfWidth = Mathf.Max(0.82f, trackHalfWidth - trackNarrowPerTrial * index);
-                _path = BuildReferencePath();
+                _path = BuildRandomPath();
                 RebuildTrack(faceCam);
                 Vector2 start = _path[0];
                 Vector2 end = _path[_path.Length - 1];
@@ -687,7 +770,7 @@ namespace MagicIsland.Game01
                 {
                     if (_bonusTaken[i] || _bonusStars[i] == null) continue;
                     int pointIndex = _bonusPathIndices[i];
-                    Vector2 starPos = _path[pointIndex]; // 三个左上角/右上角/右下角折点
+                    Vector2 starPos = _path[pointIndex]; // 三个转角折点
                     if (Vector2.Distance(p, starPos) <= starPickupRadius)
                     {
                         _bonusTaken[i] = true;
@@ -695,7 +778,7 @@ namespace MagicIsland.Game01
                         Destroy(_bonusStars[i]);
                         if (_scoreText != null) _scoreText.text = $"★ {_bonusCollected}/{_bonusTotal}";
                         if (events != null)
-                            events.Log(GameEvents.ActionEnd, targetId: $"BonusStar_{pointIndex}", isCorrect: true,
+                            events.Log(GameEvents.ActionEnd, targetId: $"BonusStar_{pointIndex + 1}", isCorrect: true,
                                        extra: $"collected={_bonusCollected}/{_bonusTotal}");
                         if (enableVoice) KidVisualFactory.Speak("找到一颗星星！");
                     }
