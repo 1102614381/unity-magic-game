@@ -7,10 +7,10 @@ using UnityEngine.UI;
 namespace MagicIsland.Game02
 {
     /// <summary>
-    /// G2 寻找魔法精灵 V4（低龄儿童版·白天平原主题）：
-    /// 判定/事件与 V1.1 完全一致；视觉在 V3 基础上把几何体草地装饰换成项目自带的
-    /// 精致儿童素材（prop_mushrooms 蘑菇丛、character_bunny 小兔子），画风与精灵统一。
-    /// 精灵、云朵、太阳、地面装饰都用 billboard 面向圆心玩家且严格正立（up=世界向上）。
+    /// G2 寻找魔法精灵 V5（低龄儿童版·佩奇风格扁平卡通风）：
+    /// 判定/事件与 V1.1 完全一致；视觉改为小猪佩奇式扁平纯色块——亮蓝天空、亮绿草地、
+    /// 圆冠大树、笑脸太阳、团状白云、简笔小花与小猪，精灵换成彩色圆脸。
+    /// 全部元素由代码程序化生成纹理，不依赖外部素材；billboard 面向圆心玩家且严格正立。
     /// 场景里只需一个空物体挂本脚本。
     /// </summary>
     public class SpiritSearchScene : MonoBehaviour
@@ -46,6 +46,7 @@ namespace MagicIsland.Game02
 
         private Transform _cameraT;
         private Transform[] _spirits;
+        private Sprite[] _spiritFaceSprites;   // 佩奇风圆脸精灵（与场上精灵、目标提示共用）
         private Image _targetIcon;
         private Text _prompt;
         private Text _feedback;
@@ -74,6 +75,10 @@ namespace MagicIsland.Game02
         private float _targetGlow;
         private const float SpiritScale = 1.8f;
 
+        // 程序化生成的佩奇风纹理，销毁时统一释放
+        private readonly System.Collections.Generic.List<Texture2D> _peppaTextures =
+            new System.Collections.Generic.List<Texture2D>();
+
         private int TargetIndex => _trialIndex % _spiritNames.Length;
 
         private void Start()
@@ -95,7 +100,7 @@ namespace MagicIsland.Game02
             cam.transform.rotation = Quaternion.identity;
             cam.fieldOfView = 68f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.53f, 0.80f, 0.98f); // 明亮白天蓝天
+            cam.backgroundColor = PeppaArt.Sky; // 佩奇风明亮天蓝
             cam.farClipPlane = 250f;
             _cameraT = cam.transform;
 
@@ -109,71 +114,69 @@ namespace MagicIsland.Game02
             }
             RenderSettings.ambientLight = new Color(0.85f, 0.90f, 0.95f);
 
-            // ============ 3D 白天平原：绿色草地（不用梦幻岛贴图）============
+            // ============ 佩奇风：纯亮绿草地 ============
             var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
             ground.name = "GrassPlain";
             ground.transform.localScale = new Vector3(8f, 1f, 8f); // 80 x 80
             ground.transform.position = new Vector3(0f, -0.6f, 0f);
-            ground.GetComponent<Renderer>().material = MakeMat(new Color(0.48f, 0.78f, 0.38f));
+            ground.GetComponent<Renderer>().material = MakeMat(PeppaArt.Grass);
 
-            // ============ 地面装饰：用项目自带精致儿童素材，画风与精灵统一 ============
-            // 蘑菇丛：贴地平铺在精灵圈外，成簇摆放，正立朝向圆心玩家
-            var mushroomSprite = KidVisualFactory.LoadSprite("prop_mushrooms");
-            if (mushroomSprite != null)
+            // ============ 佩奇风地面装饰：圆冠树 + 小花 + 小猪 ============
+            // 圆冠大树：围在精灵圈外，粗树干 + 三层圆树冠（程序化纹理，正立朝圆心）
+            var treeSprite = TrackTexture(PeppaArt.MakeTree());
+            float[] treeAngles = { 0f, 60f, 120f, 180f, 240f, 300f };
+            foreach (float ang in treeAngles)
             {
-                float[] mushroomAngles = { 22f, 78f, 138f, 202f, 258f, 318f };
-                foreach (float ang in mushroomAngles)
-                {
-                    float a = ang * Mathf.Deg2Rad;
-                    float r = 10.5f + Random.Range(-1.2f, 1.2f);
-                    var pos = new Vector3(Mathf.Sin(a) * r, -0.5f, Mathf.Cos(a) * r);
-                    AddGroundSprite("MushroomCluster", mushroomSprite, pos,
-                                    Random.Range(2.4f, 3.2f), 1);
-                }
+                float a = ang * Mathf.Deg2Rad;
+                float r = 13f + Random.Range(-1f, 1f);
+                // 树纹理底边在图片下方约 1/4 处，中心抬到 y≈1.2 让树干扎进草地
+                var pos = new Vector3(Mathf.Sin(a) * r, 1.2f, Mathf.Cos(a) * r);
+                AddFlatDeco("Tree_" + ang, treeSprite, pos, Random.Range(4.6f, 5.6f), 1);
             }
 
-            // 小兔子：几只蹲在精灵圈内侧的草地上， cute 伙伴感（比精灵矮，不遮挡）
-            var bunnySprite = KidVisualFactory.LoadSprite("character_bunny");
-            if (bunnySprite != null)
-            {
-                float[] bunnyAngles = { 45f, 165f, 285f };
-                foreach (float ang in bunnyAngles)
-                {
-                    float a = ang * Mathf.Deg2Rad;
-                    float r = 4.4f + Random.Range(-0.4f, 0.6f);
-                    var pos = new Vector3(Mathf.Sin(a) * r, -0.45f, Mathf.Cos(a) * r);
-                    AddGroundSprite("Bunny", bunnySprite, pos, 1.3f, 2);
-                }
-            }
-
-            // 小花：保留少量彩色花球点缀近处空白（比 V3 数量减半，避免画面杂乱）
-            Color[] petal = { new Color(1f,0.55f,0.62f), new Color(1f,0.9f,0.45f),
-                              new Color(0.95f,0.6f,1f), Color.white, new Color(0.6f,0.8f,1f) };
-            for (int i = 0; i < 20; i++)
+            // 简笔小花：几朵贴在近处草地，佩奇式红花瓣黄花心
+            var flowerRed = TrackTexture(PeppaArt.MakeFlower(PeppaArt.FlowerRed));
+            var flowerYellow = TrackTexture(PeppaArt.MakeFlower(PeppaArt.FlowerYellow));
+            for (int i = 0; i < 16; i++)
             {
                 float a = Random.Range(0f, Mathf.PI * 2f);
-                float r = Random.Range(3f, 14f);
-                var pos = new Vector3(Mathf.Sin(a) * r, -0.58f, Mathf.Cos(a) * r);
-                AddFlower(pos, petal[i % petal.Length]);
+                float r = Random.Range(3.5f, 12f);
+                var pos = new Vector3(Mathf.Sin(a) * r, 0.0f, Mathf.Cos(a) * r);
+                AddFlatDeco("Flower_" + i, i % 2 == 0 ? flowerRed : flowerYellow,
+                            pos, 1.1f, 2);
             }
 
-            // ============ 天空装饰：白云 + 大太阳（billboard 面向圆心玩家）============
+            // 小猪：两只粉色简笔小猪蹲在草地上当伙伴（比精灵矮，不遮挡）
+            var pigSprite = TrackTexture(PeppaArt.MakePig());
+            float[] pigAngles = { 90f, 270f };
+            foreach (float ang in pigAngles)
+            {
+                float a = ang * Mathf.Deg2Rad;
+                float r = 4.6f;
+                var pos = new Vector3(Mathf.Sin(a) * r, 0.05f, Mathf.Cos(a) * r);
+                AddFlatDeco("Pig_" + ang, pigSprite, pos, 1.9f, 3);
+            }
+
+            // ============ 天空装饰：团状白云 + 笑脸太阳 ============
+            var cloudSprite = TrackTexture(PeppaArt.MakeCloud());
             float[] cloudAngles = { 15f, 75f, 135f, 195f, 255f, 315f };
             foreach (float ang in cloudAngles)
             {
                 float a = ang * Mathf.Deg2Rad;
                 var pos = new Vector3(Mathf.Sin(a) * 30f, 9f + Random.Range(-1f, 2f), Mathf.Cos(a) * 30f);
-                AddSkySprite("Cloud_" + ang, "cloud_float", pos, 9f, 2);
+                AddFlatDeco("Cloud_" + ang, cloudSprite, pos, 10f, 2);
             }
-            // 大太阳：放在东北方向高空
+            // 笑脸太阳：东北方向高空
             {
                 float a = 50f * Mathf.Deg2Rad;
                 var pos = new Vector3(Mathf.Sin(a) * 34f, 15f, Mathf.Cos(a) * 34f);
-                AddSkySprite("BigSun", "sun_big", pos, 12f, 3);
+                var sunSprite = TrackTexture(PeppaArt.MakeSun());
+                AddFlatDeco("Sun", sunSprite, pos, 13f, 3);
             }
 
-            // ============ 6 个精灵：半径 7 圆周排布，正立朝向圆心玩家 ============
+            // ============ 6 个精灵：佩奇风彩色圆脸，半径 7 圆周排布，正立朝圆心 ============
             _spirits = new Transform[_spiritNames.Length];
+            _spiritFaceSprites = new Sprite[_spiritNames.Length];
             _spiritPhase = new float[_spiritNames.Length];
             _spiritBasePos = new Vector3[_spiritNames.Length];
 
@@ -187,20 +190,15 @@ namespace MagicIsland.Game02
                 _spiritBasePos[i] = pos;
                 _spiritPhase[i] = i * 0.8f;
 
+                var face = TrackTexture(PeppaArt.MakeSpiritFace(_spiritColors[i]));
+                _spiritFaceSprites[i] = face;
                 var sr = go.AddComponent<SpriteRenderer>();
-                sr.sprite = KidVisualFactory.LoadSprite(_spiritSprites[i]);
+                sr.sprite = face;
                 sr.color = Color.white;
                 sr.sortingOrder = 10;
                 go.transform.localScale = Vector3.one * SpiritScale;
                 // 只取水平朝向，up 用世界向上 → 严格正立、不歪不倒
                 go.transform.rotation = FaceCenter(pos);
-
-                if (sr.sprite == null)
-                {
-                    var cap = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                    cap.transform.SetParent(go.transform, false);
-                    cap.GetComponent<Renderer>().material = MakeMat(_spiritColors[i]);
-                }
                 _spirits[i] = go.transform;
             }
         }
@@ -213,8 +211,19 @@ namespace MagicIsland.Game02
             return Quaternion.LookRotation(toCenter, Vector3.up);
         }
 
-        /// <summary>把项目自带素材贴到草地上：billboard 面向圆心玩家且严格正立（up=世界向上）。</summary>
-        private void AddGroundSprite(string name, Sprite sprite, Vector3 pos, float size, int order)
+        /// <summary>记录程序化纹理，场景销毁时统一释放，避免内存泄漏。</summary>
+        private Sprite TrackTexture(Texture2D tex)
+        {
+            _peppaTextures.Add(tex);
+            return Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height),
+                                 new Vector2(0.5f, 0.5f), tex.width);
+        }
+
+        /// <summary>
+        /// 贴一个扁平装饰：billboard 只绕 Y 轴朝向圆心玩家，严格正立不歪不倒。
+        /// pos 即最终世界坐标（地面装饰已算好高度，云/太阳给高空坐标）。
+        /// </summary>
+        private void AddFlatDeco(string name, Sprite sprite, Vector3 pos, float size, int order)
         {
             if (sprite == null) return;
             var go = new GameObject(name);
@@ -223,46 +232,6 @@ namespace MagicIsland.Game02
             go.transform.rotation = FaceCenter(pos);
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sprite = sprite;
-            sr.sortingOrder = order;
-        }
-
-        private void AddGrass(Vector3 pos, float h)
-        {
-            var g = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            g.name = "GrassBlade";
-            Object.Destroy(g.GetComponent<Collider>());
-            g.transform.position = pos;
-            g.transform.localScale = new Vector3(0.06f, h * 0.5f, 0.06f);
-            g.transform.rotation = Quaternion.Euler(Random.Range(-12f,12f), 0f, Random.Range(-12f,12f));
-            g.GetComponent<Renderer>().material = MakeMat(new Color(0.30f + Random.Range(0f,0.12f), 0.68f, 0.28f));
-        }
-
-        private void AddFlower(Vector3 pos, Color color)
-        {
-            // 茎
-            var stem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            stem.name = "FlowerStem";
-            Object.Destroy(stem.GetComponent<Collider>());
-            stem.transform.position = pos + Vector3.up * 0.14f;
-            stem.transform.localScale = new Vector3(0.025f, 0.14f, 0.025f);
-            stem.GetComponent<Renderer>().material = MakeMat(new Color(0.25f, 0.6f, 0.25f));
-            // 花瓣（一个小球当花冠）
-            var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            head.name = "FlowerHead";
-            Object.Destroy(head.GetComponent<Collider>());
-            head.transform.position = pos + Vector3.up * 0.32f;
-            head.transform.localScale = Vector3.one * 0.19f;
-            head.GetComponent<Renderer>().material = MakeMat(color);
-        }
-
-        private void AddSkySprite(string name, string spriteName, Vector3 pos, float size, int order)
-        {
-            var go = new GameObject(name);
-            go.transform.position = pos;
-            go.transform.localScale = Vector3.one * size;
-            go.transform.rotation = FaceCenter(pos);
-            var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = KidVisualFactory.LoadSprite(spriteName);
             sr.sortingOrder = order;
         }
 
@@ -389,7 +358,10 @@ namespace MagicIsland.Game02
 
             if (_targetIcon != null)
             {
-                _targetIcon.sprite = KidVisualFactory.LoadSprite(_spiritSprites[TargetIndex]);
+                if (_spiritFaceSprites != null && TargetIndex < _spiritFaceSprites.Length)
+                    _targetIcon.sprite = _spiritFaceSprites[TargetIndex];
+                else
+                    _targetIcon.sprite = KidVisualFactory.LoadSprite(_spiritSprites[TargetIndex]);
                 _targetIcon.color = Color.white;
             }
             _prompt.text = "找" + _spiritNames[TargetIndex];
@@ -597,6 +569,14 @@ namespace MagicIsland.Game02
                         $"第 {_trialIndex + 1}/{trialCount} 轮  找错 {_wrongTargetCount} 次";
         }
 
-        private void OnDestroy() { KidVisualFactory.ShutdownSpeech(); }
+        private void OnDestroy()
+        {
+            KidVisualFactory.ShutdownSpeech();
+            foreach (var tex in _peppaTextures)
+            {
+                if (tex != null) Object.Destroy(tex);
+            }
+            _peppaTextures.Clear();
+        }
     }
 }
