@@ -7,9 +7,10 @@ using UnityEngine.UI;
 namespace MagicIsland.Game02
 {
     /// <summary>
-    /// G2 寻找魔法精灵 V3（低龄儿童版·白天平原主题）：
-    /// 判定/事件与 V1.1 完全一致；视觉改为 3D 白天平原（绿草、小花、白云、大太阳）。
-    /// 精灵、云朵、太阳都用 billboard 面向圆心玩家且严格正立（up=世界向上）。
+    /// G2 寻找魔法精灵 V4（低龄儿童版·白天平原主题）：
+    /// 判定/事件与 V1.1 完全一致；视觉在 V3 基础上把几何体草地装饰换成项目自带的
+    /// 精致儿童素材（prop_mushrooms 蘑菇丛、character_bunny 小兔子），画风与精灵统一。
+    /// 精灵、云朵、太阳、地面装饰都用 billboard 面向圆心玩家且严格正立（up=世界向上）。
     /// 场景里只需一个空物体挂本脚本。
     /// </summary>
     public class SpiritSearchScene : MonoBehaviour
@@ -115,21 +116,43 @@ namespace MagicIsland.Game02
             ground.transform.position = new Vector3(0f, -0.6f, 0f);
             ground.GetComponent<Renderer>().material = MakeMat(new Color(0.48f, 0.78f, 0.38f));
 
-            // 小草：绿色细锥，随机散布（不遮挡视线）
-            for (int i = 0; i < 70; i++)
+            // ============ 地面装饰：用项目自带精致儿童素材，画风与精灵统一 ============
+            // 蘑菇丛：贴地平铺在精灵圈外，成簇摆放，正立朝向圆心玩家
+            var mushroomSprite = KidVisualFactory.LoadSprite("prop_mushrooms");
+            if (mushroomSprite != null)
             {
-                float a = Random.Range(0f, Mathf.PI * 2f);
-                float r = Random.Range(3f, 16f);
-                var pos = new Vector3(Mathf.Sin(a) * r, -0.35f, Mathf.Cos(a) * r);
-                AddGrass(pos, Random.Range(0.35f, 0.7f));
+                float[] mushroomAngles = { 22f, 78f, 138f, 202f, 258f, 318f };
+                foreach (float ang in mushroomAngles)
+                {
+                    float a = ang * Mathf.Deg2Rad;
+                    float r = 10.5f + Random.Range(-1.2f, 1.2f);
+                    var pos = new Vector3(Mathf.Sin(a) * r, -0.5f, Mathf.Cos(a) * r);
+                    AddGroundSprite("MushroomCluster", mushroomSprite, pos,
+                                    Random.Range(2.4f, 3.2f), 1);
+                }
             }
-            // 小花：五颜六色的小花（花心+花瓣），点缀平原
+
+            // 小兔子：几只蹲在精灵圈内侧的草地上， cute 伙伴感（比精灵矮，不遮挡）
+            var bunnySprite = KidVisualFactory.LoadSprite("character_bunny");
+            if (bunnySprite != null)
+            {
+                float[] bunnyAngles = { 45f, 165f, 285f };
+                foreach (float ang in bunnyAngles)
+                {
+                    float a = ang * Mathf.Deg2Rad;
+                    float r = 4.4f + Random.Range(-0.4f, 0.6f);
+                    var pos = new Vector3(Mathf.Sin(a) * r, -0.45f, Mathf.Cos(a) * r);
+                    AddGroundSprite("Bunny", bunnySprite, pos, 1.3f, 2);
+                }
+            }
+
+            // 小花：保留少量彩色花球点缀近处空白（比 V3 数量减半，避免画面杂乱）
             Color[] petal = { new Color(1f,0.55f,0.62f), new Color(1f,0.9f,0.45f),
                               new Color(0.95f,0.6f,1f), Color.white, new Color(0.6f,0.8f,1f) };
-            for (int i = 0; i < 40; i++)
+            for (int i = 0; i < 20; i++)
             {
                 float a = Random.Range(0f, Mathf.PI * 2f);
-                float r = Random.Range(3f, 15f);
+                float r = Random.Range(3f, 14f);
                 var pos = new Vector3(Mathf.Sin(a) * r, -0.58f, Mathf.Cos(a) * r);
                 AddFlower(pos, petal[i % petal.Length]);
             }
@@ -188,6 +211,19 @@ namespace MagicIsland.Game02
             Vector3 toCenter = new Vector3(-worldPos.x, 0f, -worldPos.z).normalized;
             if (toCenter.sqrMagnitude < 0.001f) toCenter = Vector3.forward;
             return Quaternion.LookRotation(toCenter, Vector3.up);
+        }
+
+        /// <summary>把项目自带素材贴到草地上：billboard 面向圆心玩家且严格正立（up=世界向上）。</summary>
+        private void AddGroundSprite(string name, Sprite sprite, Vector3 pos, float size, int order)
+        {
+            if (sprite == null) return;
+            var go = new GameObject(name);
+            go.transform.position = pos;
+            go.transform.localScale = Vector3.one * size;
+            go.transform.rotation = FaceCenter(pos);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.sortingOrder = order;
         }
 
         private void AddGrass(Vector3 pos, float h)
